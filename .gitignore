@@ -1,0 +1,6 @@
+# Clave privada con que se firma el APK: no se comparte nunca
+firma/
+# Se genera con tools/armar_prueba.py
+tests/prueba.html
+__pycache__/
+*.pdf

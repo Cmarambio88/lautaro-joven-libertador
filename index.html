@@ -1,0 +1,2409 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Lautaro Joven Libertador de Arauco</title>
+<meta name="claude:search" content="Juego de rol y acción en pixel art basado en el libro de Fernando Alegría. Lautaro conversa con su gente, suma compañeros y recorre 20 capítulos desde Andalién hasta Mataquito. Cinco dificultades, teclado y controles táctiles. Recuerda a Zelda y a Pokémon.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{color-scheme:dark;--shell:#7d1a18;--deep:#5a1012;--bezel:#161923;--ink:#fff3e6;
+  --h:100vh;--w:min(960px,calc(100vw - 48px),calc((var(--h) - 96px)*1.5))}
+@supports (height:100dvh){:root{--h:100dvh}}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;background:var(--shell);color:var(--ink);font:600 15px/1.4 "Trebuchet MS","Gill Sans",Verdana,sans-serif;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;overflow:hidden}
+main{background:var(--bezel);padding:10px;border-radius:12px;box-shadow:0 4px 0 var(--deep)}
+canvas{display:block;width:var(--w);aspect-ratio:3/2;background:#182028;image-rendering:pixelated;outline:none;touch-action:none}
+#keys{margin:0;padding:0 16px;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 18px}
+kbd{font:inherit;background:var(--deep);border-radius:6px;padding:1px 7px}
+#cross,#acts{display:none}
+button{border:0;padding:0;color:#fff;font:inherit;font-size:18px;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
+button:active{filter:brightness(1.5)}
+@media (pointer:coarse){
+  :root{--w:min(calc(100vw - 16px),calc((var(--h) - 260px)*1.5))}
+  body{gap:0;display:grid;grid-template:auto auto/1fr 1fr;align-content:space-evenly;justify-items:center;align-items:center}
+  main{grid-column:1/3;padding:4px;border-radius:8px}
+  #keys{display:none}
+  #cross{display:block;position:relative;width:156px;height:156px;touch-action:none}
+  #cross::before,#cross::after{content:"";position:absolute;background:var(--bezel);border-radius:12px}
+  #cross::before{inset:0 52px}
+  #cross::after{inset:52px 0}
+  #cross i{position:absolute;z-index:1;font-style:normal;width:52px;height:52px;line-height:52px;text-align:center;opacity:.75;pointer-events:none}
+  #cross[data-dir="0"] i:nth-child(4),#cross[data-dir="1"] i:nth-child(1),#cross[data-dir="2"] i:nth-child(2),#cross[data-dir="3"] i:nth-child(3){opacity:1;color:#f8d040}
+  #acts{display:grid;grid-template:repeat(3,52px)/repeat(3,52px);touch-action:none}
+  #acts button{width:52px;height:52px;border-radius:50%;background:var(--bezel)}
+  #acts button[data-k="KeyZ"]{background:#b83028}
+  #acts button[data-k="KeyM"]{font-size:13px;border-radius:12px;width:52px;height:34px;align-self:center;background:var(--deep)}
+}
+@media (pointer:coarse) and (orientation:landscape){
+  :root{--w:min(calc(100vw - 344px),calc((var(--h) - 8px)*1.5))}
+  body{grid-template:1fr/172px auto 172px;align-content:stretch}
+  main{grid-area:1/2;padding:0;border-radius:0;box-shadow:none}
+  #cross{grid-area:1/1;align-self:end;margin-bottom:max(16px,env(safe-area-inset-bottom))}
+  #acts{grid-area:1/3;align-self:end;margin-bottom:max(16px,env(safe-area-inset-bottom))}
+}
+</style>
+</head>
+<body>
+<main><canvas id="game" width="240" height="160" tabindex="0" aria-label="Pantalla del juego"></canvas></main>
+<p id="keys"><span><kbd>Flechas</kbd> o <kbd>WASD</kbd> mover</span><span><kbd>X</kbd> hablar</span><span><kbd>Z</kbd> atacar</span><span><kbd>C</kbd> cuerno</span><span><kbd>M</kbd> menú</span><span><kbd>R</kbd> reiniciar</span><span><kbd>N</kbd> sonido</span></p>
+<div id="cross" role="group" aria-label="Cruceta"><i style="left:52px;top:0">▲</i><i style="left:0;top:52px">◀</i><i style="right:0;top:52px">▶</i><i style="left:52px;bottom:0">▼</i></div>
+<div id="acts">
+  <button data-k="KeyC" style="grid-area:1/2" aria-label="Cuerno">C</button>
+  <button data-k="KeyX" style="grid-area:2/1" aria-label="Hablar">X</button>
+  <button data-k="KeyZ" style="grid-area:2/3" aria-label="Atacar">Z</button>
+  <button data-k="KeyM" style="grid-area:3/2">MENÚ</button>
+</div>
+<script>
+'use strict';
+/* ==================== Constantes ==================== */
+const W = 240, H = 160, HUD = 18, T = 16, COLS = 15, ROWS = 9, PLAY_H = H - HUD;
+const DOWN = 0, UP = 1, LEFT = 2, RIGHT = 3;
+const DX = [0, 0, -1, 1], DY = [1, -1, 0, 0], OPP = [UP, DOWN, RIGHT, LEFT];
+const INK = '#182028';
+const screen = document.getElementById('game');
+const ctx = screen.getContext('2d');
+ctx.imageSmoothingEnabled = false;
+
+/* ==================== Utilidades de dibujo ==================== */
+function makeCanvas(w, h) {
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  c.g = c.getContext('2d');
+  c.g.imageSmoothingEnabled = false;
+  return c;
+}
+function rect(c, x, y, w, h, g = ctx) { g.fillStyle = c; g.fillRect(x, y, w, h); }
+function bake(rows, pal) {
+  const c = makeCanvas(rows[0].length, rows.length);
+  rows.forEach((row, y) => [...row].forEach((p, x) => { if (p !== '.') rect(pal[p] || INK, x, y, 1, 1, c.g); }));
+  return c;
+}
+function mirror(src) {
+  const c = makeCanvas(src.width, src.height);
+  c.g.translate(src.width, 0); c.g.scale(-1, 1); c.g.drawImage(src, 0, 0);
+  return c;
+}
+/* Volumen sombreado de 3 tonos con contorno; luz desde arriba a la izquierda */
+function blob(g, cx, cy, rx, ry, [dark, mid, light], outline = INK) {
+  for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
+    const u = (x - cx) / rx, v = (y - cy) / ry, d = u * u + v * v;
+    if (d > 1) continue;
+    const lit = u * 0.55 + v * 0.85, rim = ((Math.abs(x - cx) + 1) / rx) ** 2 + v * v > 1 || u * u + ((Math.abs(y - cy) + 1) / ry) ** 2 > 1;
+    rect(rim && outline ? outline : lit < -0.38 + ((x + y) & 1) * 0.12 ? light : lit > 0.28 + ((x + y) & 1) * 0.12 ? dark : mid, x, y, 1, 1, g);
+  }
+}
+function seeded(seed) { let s = seed * 9301 + 49297; return () => (s = (s * 9301 + 49297) % 233280) / 233280; }
+
+/* ==================== Sprites de personajes: matrices de 16x16 por partes ==================== */
+/* o contorno, h/H pelo, s/S piel, e ojo, b cintillo, t/u/v torso, w cinto, p/q piernas, k calzado, m/M/n yelmo, r/R pluma */
+const HEAD = {
+  hair: {
+    down: ['.....oooooo.....', '...ooHHhhhhoo...', '..ohHHhhhhhhho..', '..obbbbbbbbbbo..', '..ohhhhhhhhhho..', '..ohsssssssSho..', '..ohsesssseSho..', '..ohsesssseSho..', '...oSssssssSo...'],
+    up: ['.....oooooo.....', '...ooHHhhhhoo...', '..ohHHhhhhhhho..', '..obbbbbbbbbbo..', '..ohhhhhhhhhho..', '..ohHhhhhhhhho..', '..ohhhhhhhhhho..', '..ohhhhhhhhhho..', '...ohhhhhhhho...'],
+    side: ['.....oooooo.....', '...ooHHhhhhoo...', '..ohHHhhhhhhho..', '..obbbbbbbbbbo..', '..ohhhhhhhhhho..', '..ohhhhsssssso..', '..ohhhsssseSso..', '..ohhhsssseSso..', '...ohSsssssso...']
+  },
+  helm: {
+    down: ['.......oo.......', '.....oommoo.....', '....ommMMmmo....', '...ommMMMmmno...', '.oommmmmmmmnnoo.', 'oMmmmmmmmmmmmnno', '...osesssseSo...', '...osesssseSo...', '...oShhhhhhSo...'],
+    up: ['.......oo.......', '.....oommoo.....', '....ommMMmmo....', '...ommMMMmmno...', '.oommmmmmmmnnoo.', 'oMmmmmmmmmmmmnno', '...ohhhhhhhho...', '...ohhhhhhhho...', '...oohhhhhhoo...'],
+    side: ['.......oo.......', '.....oommoo.....', '....ommMMmmo....', '...ommMMMmmno...', '.oommmmmmmmnnoo.', 'oMmmmmmmmmmmmnno', '...ohhsssseSo...', '...ohhsssseSo...', '...ohhhhhhhoo...']
+  }
+};
+const PLUME = ['...orRRrrroo....', '..orRRroommoo...'];
+const TORSO = {
+  front: ['...oovvttttoo...', '..osovttttuoso..', '..oSovttttuoSo..', '...oowwwwwwoo...'],
+  side: ['....oovttuoo....', '....ovtssuto....', '....ovtSSuto....', '....owwwwwwo....']
+};
+const LEGS = {
+  front: [['...opppooppqo...', '...okko..okko...', '...oooo..oooo...'], ['...opppooppqo...', '...okkoookqo....', '...oooo.ooo.....']],
+  side: [['....oppppqqo....', '.....okkkko.....', '.....oooooo.....'], ['....oppppqqo....', '...okko..okko...', '...oooo..oooo...']],
+  dress: [['..ottttttttuuo..', '..owwwwwwwwwwo..', '....okkookko....'], ['..ottttttttuuo..', '..owwwwwwwwwwo..', '...okkoooko.....']]
+};
+const SKIN = { s: '#c88858', S: '#a06840', e: INK };
+const PALE = { s: '#f0c098', S: '#d09870', e: INK };
+const BLACK_HAIR = { h: '#303040', H: '#585878' };
+const STEEL = { m: '#a8b8c8', M: '#e8f0f8', n: '#7888a0' };
+const LEATHER = { t: '#a06030', u: '#784020', v: '#c88848', w: '#583018' };
+const LOOKS = {
+  paje: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#383848', t: '#e8e0d0', u: '#b8b0a8', v: '#f8f8f0', w: '#785030', p: '#5878a8', q: '#405888', k: '#584038' } },
+  hero: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, ...LEATHER, b: '#d82828', p: '#c8b088', q: '#a08860', k: '#684830' } },
+  guacolda: { head: 'hair', dress: true, braids: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#b8c8d8', t: '#3858a0', u: '#284078', v: '#5880c8', w: '#d84858', p: '#3858a0', q: '#284078', k: '#584038' } },
+  mujer: { head: 'hair', dress: true, braids: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#e8c040', t: '#704080', u: '#502860', v: '#9860a8', w: '#e8c040', p: '#704080', q: '#502860', k: '#584038' } },
+  guerrero: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#f0f0e0', t: '#4868a0', u: '#304878', v: '#e8e0c8', w: '#d82828', p: '#806848', q: '#604830', k: '#a06840' } },
+  caupolican: { head: 'hair', oneEye: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#e8c040', t: '#c88858', u: '#a06840', v: '#e0a878', w: '#d82828', p: '#784830', q: '#583018', k: '#a06840' } },
+  colocolo: { head: 'hair', dress: true, pal: { ...SKIN, h: '#d8d8e0', H: '#ffffff', b: '#d82828', t: '#585060', u: '#403848', v: '#807890', w: '#e8e0c8', p: '#585060', q: '#403848', k: '#a06840' } },
+  curinancu: { head: 'hair', dress: true, pal: { ...SKIN, h: '#888898', H: '#b0b0c0', b: '#e8c040', t: '#a03038', u: '#782028', v: '#c85858', w: '#f0e0b0', p: '#a03038', q: '#782028', k: '#a06840' } },
+  cayumanque: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#48a848', t: '#308038', u: '#206028', v: '#68c858', w: '#e8e0c8', p: '#806848', q: '#604830', k: '#a06840' } },
+  mozo: { head: 'hair', pal: { ...PALE, h: '#905828', H: '#b88048', b: '#784820', t: '#a89070', u: '#806848', v: '#c8b090', w: '#584030', p: '#706050', q: '#504438', k: '#383038' } },
+  soldado: { head: 'helm', pal: { ...PALE, ...STEEL, h: '#704828', t: '#a8b8c8', u: '#7888a0', v: '#e8f0f8', w: '#784820', p: '#c03838', q: '#902828', k: '#483830' } },
+  arcabucero: { head: 'helm', pal: { ...PALE, ...STEEL, h: '#383038', t: '#d8a030', u: '#a87820', v: '#f0c860', w: '#583018', p: '#385890', q: '#284068', k: '#483830' } },
+  capitan: { head: 'helm', plume: true, pal: { ...PALE, ...STEEL, h: '#503020', t: '#506888', u: '#384868', v: '#88a0c0', w: '#e8c040', p: '#303848', q: '#202838', k: '#483830', r: '#e8c040', R: '#f8e888' } },
+  valdivia: { head: 'helm', plume: true, cape: '#882048', pal: { ...PALE, m: '#b8c8d8', M: '#f8f8f8', n: '#8898b0', h: '#806040', t: '#b8c8d8', u: '#8898b0', v: '#f8f8f8', w: '#e8c040', p: '#982850', q: '#701838', k: '#584858', r: '#d82850', R: '#f87890' } },
+  villagra: { head: 'helm', plume: true, cape: '#c06018', pal: { ...PALE, m: '#586078', M: '#98a8c0', n: '#383f58', h: '#282028', t: '#586078', u: '#383f58', v: '#98a8c0', w: '#e8c040', p: '#303040', q: '#202030', k: '#303038', r: '#f08028', R: '#f8c060' } },
+  nancu: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#48a8d8', t: '#2878a0', u: '#185870', v: '#60b8d8', w: '#e8e0c8', p: '#806848', q: '#604830', k: '#a06840' } },
+  tucapel: { head: 'hair', pal: { ...SKIN, h: '#402020', H: '#704040', b: '#f08028', t: '#902818', u: '#681810', v: '#c85030', w: '#e8c040', p: '#403030', q: '#302020', k: '#a06840' } },
+  chillican: { head: 'hair', pal: { ...SKIN, h: '#606070', H: '#9090a0', b: '#d82828', t: '#687838', u: '#4c5a28', v: '#98a858', w: '#583018', p: '#785030', q: '#583820', k: '#a06840' } },
+  rengo: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#8048a8', t: '#c88858', u: '#a06840', v: '#e0a878', w: '#8048a8', p: '#503068', q: '#382048', k: '#a06840' } },
+  orompello: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#f8f8f0', t: '#d8b030', u: '#a88020', v: '#f8e070', w: '#d82828', p: '#806848', q: '#604830', k: '#a06840' } },
+  leucoton: { head: 'hair', pal: { ...SKIN, h: '#383020', H: '#605838', b: '#48a848', t: '#805838', u: '#603c20', v: '#a87850', w: '#e8e0c8', p: '#486830', q: '#304820', k: '#a06840' } },
+  millaray: { head: 'hair', dress: true, braids: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#f8d048', t: '#b83028', u: '#882018', v: '#e06048', w: '#f8d048', p: '#b83028', q: '#882018', k: '#584038' } },
+  machi: { head: 'hair', dress: true, braids: true, pal: { ...SKIN, h: '#b0b0b8', H: '#e0e0e8', b: '#b8c8d8', t: '#283860', u: '#182448', v: '#4860a0', w: '#b8c8d8', p: '#283860', q: '#182448', k: '#584038' } },
+  puchecalco: { head: 'hair', dress: true, pal: { ...SKIN, h: '#c8c8c0', H: '#f0f0e8', b: '#202028', t: '#302838', u: '#201828', v: '#584860', w: '#a02828', p: '#302838', q: '#201828', k: '#a06840' } },
+  nino: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#e8e0c8', t: '#b89868', u: '#907048', v: '#d8b888', w: '#806040', p: '#907048', q: '#705030', k: '#a06840' } },
+  aldeano: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#a05030', t: '#906040', u: '#684028', v: '#b88860', w: '#e8e0c8', p: '#604838', q: '#483428', k: '#a06840' } },
+  promauca: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#78a8a0', t: '#589088', u: '#406860', v: '#88b8b0', w: '#e8c040', p: '#786040', q: '#584428', k: '#a06840' } },
+  marcos: { head: 'hair', pal: { ...PALE, h: '#604020', H: '#906838', b: '#604020', t: '#386848', u: '#284c34', v: '#589870', w: '#e8c040', p: '#403848', q: '#302838', k: '#383038' } },
+  fraile: { head: 'hair', dress: true, pal: { ...PALE, h: '#806040', H: '#a88050', b: '#f0c098', t: '#886848', u: '#684c30', v: '#a88860', w: '#e8e0c8', p: '#886848', q: '#684c30', k: '#584038' } },
+  dama: { head: 'hair', dress: true, pal: { ...PALE, h: '#703820', H: '#a86038', b: '#703820', t: '#a83860', u: '#782848', v: '#d86890', w: '#f8e8d0', p: '#a83860', q: '#782848', k: '#583038' } },
+  pedro: { head: 'helm', plume: true, pal: { ...PALE, ...STEEL, h: '#604028', t: '#785020', u: '#583810', v: '#a87838', w: '#e8c040', p: '#385048', q: '#283830', k: '#483830', r: '#48a848', R: '#88d868' } }
+};
+const HORSE_BODY = [
+  '................oo.o..', '...............ozcoo..', '..............ozcCcco.', '.............ozzcceCco', '............ozzcccCCco', '............ozzccdoooo',
+  '.ooo....oo.ozzcccdo...', 'ozzoccCCCCCcccccdo....', 'ozzoccccccccccccdo....', 'ozo.occcccccccccdo....', '.o..odddddddccccdo....', '....occdoooooodcco....'];
+const HORSE_LEGS = [
+  ['....oco.......oco.....', '....oco.......oco.....', '....oko.......oko.....', '....ooo.......ooo.....'],
+  ['...occo......occo.....', '..oco..........oco....', '.oko............oko...', '.ooo............ooo...']];
+const COATS = {
+  cafe: { c: '#a86838', C: '#c89058', d: '#784420', z: '#403028', k: '#383038' },
+  overo: { c: '#e8e0d0', C: '#ffffff', d: '#b0a090', z: '#704828', k: '#584840', spots: '#a86838' },
+  negro: { c: '#484858', C: '#70708a', d: '#303040', z: '#202030', k: '#282830' }
+};
+const PUMA = [
+  '................', '................', '................', '................', '................', '................',
+  '............o.o.', '.oo........occco', 'o.o.......ocCeco', 'o..oooooooccccco', 'oocCCCCCCcccccoo', '.occcccccccccoo.', '.ocddddddddcco..', '.oco.oo...oco...', '.oco.......oco..', '.ooo.......ooo..'];
+const FLAME = [
+  '.......yy.......', '......yrry......', '.....yrrry......', '.....yrooryy....', '....yrrOOrrry...', '....yrOOOOrry...', '...yrrOYYOOrry..', '...yrOYYYYOOry..',
+  '...yrOYWWYYOry..', '...yrOYWWWYOry..', '....yrOYWYOry...', '..kkkkkkkkkkkk..', '.kbbbbkbbbbbbbk.', '.kkbbbbbbkbbbkk.', '..kkkkkkkkkkkk..', '................'];
+
+const SPR = {}, MOUNT = {}, HORSE = {};
+function buildCharacter(look) {
+  const { head, pal, plume, dress, braids, oneEye, cape } = look;
+  const part = (view, frame) => {
+    const h = [...HEAD[head][view]];
+    if (plume) { h[0] = PLUME[0]; h[1] = PLUME[1]; }
+    const side = view === 'side';
+    const c = bake(h.concat(TORSO[side ? 'side' : 'front'], LEGS[dress ? 'dress' : side ? 'side' : 'front'][frame]), pal);
+    if (braids) for (const x of side ? [4] : [2, 12]) { rect(INK, x - 1, 8, 4, 5, c.g); rect(pal.h, x, 8, 2, 4, c.g); rect(pal.H, x, 9, 1, 1, c.g); rect(pal.w, x, 11, 2, 1, c.g); }
+    if (oneEye && view === 'down') { rect(pal.S, 10, 6, 1, 2, c.g); rect(INK, 9, 6, 3, 1, c.g); }
+    if (cape && view === 'up') { rect(INK, 3, 9, 10, 6, c.g); rect(cape, 4, 9, 8, 5, c.g); rect('#00000030', 9, 9, 3, 5, c.g); }
+    if (cape && side) { rect(INK, 2, 9, 3, 6, c.g); rect(cape, 3, 9, 2, 5, c.g); }
+    return c;
+  };
+  const s = [];
+  for (const [dir, view] of [[DOWN, 'down'], [UP, 'up'], [RIGHT, 'side']]) s[dir] = [part(view, 0), part(view, 1)];
+  s[LEFT] = s[RIGHT].map(mirror);
+  return s;
+}
+function buildHorse(coat) {
+  const right = HORSE_LEGS.map(l => {
+    const c = bake(HORSE_BODY.concat(l), COATS[coat]);
+    if (COATS[coat].spots) for (const [x, y, w] of [[6, 8, 3], [7, 9, 3], [11, 8, 2], [14, 9, 2], [16, 3, 2]]) rect(COATS[coat].spots, x, y, w, 1, c.g);
+    return c;
+  });
+  return { [RIGHT]: right, [LEFT]: right.map(mirror) };
+}
+for (const k in COATS) HORSE[k] = buildHorse(k);
+for (const k in LOOKS) SPR[k] = buildCharacter(LOOKS[k]);
+for (const [k, coat] of [['hero', 'overo'], ['paje', 'cafe'], ['soldado', 'cafe'], ['capitan', 'negro'], ['valdivia', 'overo'], ['villagra', 'negro'], ['pedro', 'cafe'], ['tucapel', 'negro']]) {
+  const right = [0, 1].map(f => {
+    const c = makeCanvas(22, 22);
+    c.g.drawImage(HORSE[coat][RIGHT][f], 0, 6);
+    c.g.drawImage(SPR[k][RIGHT][0], 0, 0, 16, 13, 2, 0, 16, 13);
+    rect(INK, 8, 13, 5, 6, c.g); rect(LOOKS[k].pal.p, 9, 13, 3, 4, c.g); rect(LOOKS[k].pal.k, 9, 17, 3, 1, c.g);
+    return c;
+  });
+  MOUNT[k] = { [RIGHT]: right, [LEFT]: right.map(mirror) };
+}
+for (const [name, pal] of [['puma', { c: '#d09858', C: '#f0c890', d: '#a87038', e: INK }], ['trewa', { c: '#806048', C: '#f0e0c0', d: '#584030', e: INK }], ['perro', { c: '#404048', C: '#707080', d: '#282830', e: '#e84020' }]]) {
+  const a = bake(PUMA, pal);
+  const b = makeCanvas(16, 16); b.g.drawImage(a, 0, 0, 16, 13, 0, 0, 16, 13); b.g.drawImage(a, 1, 13, 14, 3, 2, 13, 11, 3);
+  SPR[name] = { [RIGHT]: [a, b], [LEFT]: [mirror(a), mirror(b)] };
+}
+
+/* ==================== Tiles y objetos ==================== */
+const LEAF = ['#308038', '#48a848', '#88d868'], STONE = ['#707888', '#98a0b0', '#d0d8e0'], WOOD = ['#784820', '#a87040', '#d8a068'];
+const art = (w, h, fn) => { const c = makeCanvas(w, h); fn(c.g); return c; };
+const TILE = {
+  tree: art(18, 21, g => {
+    rect(INK, 6, 14, 6, 7, g); rect('#a07040', 7, 14, 4, 6, g); rect('#704820', 9, 14, 2, 6, g);
+    blob(g, 9, 11, 8.6, 6, LEAF); blob(g, 8.5, 6, 7, 6, LEAF);
+    for (const [x, y] of [[4, 11], [9, 13], [13, 10], [6, 6], [11, 5], [8, 9]]) { rect('#308038', x, y, 2, 1, g); rect('#a8e880', x, y - 1, 1, 1, g); }
+  }),
+  araucaria: art(18, 21, g => {
+    rect(INK, 7, 6, 4, 15, g); rect('#a07850', 8, 6, 2, 14, g);
+    [[9, 12, 5], [9, 8, 8], [9, 4, 6]].forEach(([x, y, r]) => blob(g, x, y, r, 3, ['#205838', '#308050', '#58b070']));
+  }),
+  rock: art(16, 16, g => { blob(g, 8, 9, 7.6, 6.4, STONE); rect('#707888', 6, 9, 4, 1, g); rect('#707888', 9, 10, 1, 2, g); }),
+  bush: art(16, 16, g => { blob(g, 5, 9, 5, 5, LEAF); blob(g, 11, 9, 5, 5, LEAF); blob(g, 8, 11, 6, 4.4, LEAF); rect('#e85868', 5, 8, 1, 1, g); rect('#e85868', 11, 10, 1, 1, g); }),
+  hay: art(16, 16, g => { rect(INK, 0, 2, 16, 13, g); rect('#e8c050', 1, 3, 14, 11, g); rect('#f8e080', 1, 3, 14, 3, g); rect('#b88828', 1, 11, 14, 3, g); rect('#a04828', 4, 3, 1, 11, g); rect('#a04828', 11, 3, 1, 11, g); for (let i = 0; i < 9; i++) rect('#b88828', 2 + i * 5 % 13, 5 + i * 3 % 7, 2, 1, g); }),
+  wall: art(16, 16, g => { rect('#e8dcc0', 0, 0, 16, 16, g); rect('#c86040', 0, 0, 16, 5, g); for (let x = 0; x < 16; x += 4) { rect('#e88860', x, 0, 2, 4, g); rect('#903828', x + 3, 0, 1, 5, g); } rect(INK, 0, 5, 16, 1, g); rect('#c8b898', 0, 6, 16, 2, g); rect('#a89878', 0, 14, 16, 2, g); rect('#d0c4a4', 3, 10, 5, 1, g); rect('#d0c4a4', 10, 12, 4, 1, g); }),
+  palisade: art(16, 16, g => { for (let x = 0; x < 16; x += 4) { rect(INK, x, 1, 4, 15, g); rect(WOOD[1], x + 1, 2, 3, 14, g); rect(WOOD[2], x + 1, 2, 1, 14, g); rect(WOOD[0], x + 3, 3, 1, 13, g); rect(INK, x, 0, 1, 2, g); rect('#f0d0a0', x + 1, 1, 2, 2, g); } rect(INK, 0, 6, 16, 1, g); rect('#c8a878', 0, 7, 16, 1, g); rect(INK, 0, 12, 16, 1, g); }),
+  gate: art(16, 16, g => { rect(INK, 0, 1, 16, 14, g); for (let y = 2; y < 14; y += 4) { rect(WOOD[1], 1, y, 14, 3, g); rect(WOOD[2], 1, y, 14, 1, g); } rect(WOOD[0], 3, 2, 2, 12, g); rect(WOOD[0], 11, 2, 2, 12, g); rect('#d8d8e0', 7, 7, 2, 2, g); }),
+  cliff: art(16, 16, g => { rect('#986840', 0, 0, 16, 16, g); blob(g, 4, 5, 5, 6, ['#805030', '#a87848', '#d0a070'], '#583820'); blob(g, 12, 4, 5, 5, ['#805030', '#a87848', '#d0a070'], '#583820'); blob(g, 8, 11, 7, 5, ['#805030', '#a87848', '#d0a070'], '#583820'); }),
+  ruin: art(16, 16, g => { rect(INK, 1, 4, 14, 11, g); rect('#585058', 2, 5, 12, 9, g); rect('#807078', 2, 5, 12, 2, g); rect(INK, 6, 5, 1, 9, g); rect(INK, 10, 7, 1, 7, g); rect('#e87830', 3, 11, 2, 1, g); rect('#e87830', 8, 9, 1, 1, g); rect(INK, 3, 1, 3, 4, g); rect('#585058', 4, 2, 1, 3, g); }),
+  bridge: art(16, 16, g => { rect(INK, 0, 0, 16, 16, g); for (let x = 0; x < 16; x += 4) { rect(WOOD[1], x, 2, 3, 12, g); rect(WOOD[2], x, 2, 1, 12, g); } rect(WOOD[0], 0, 1, 16, 1, g); rect(WOOD[0], 0, 14, 16, 1, g); }),
+  casa: art(48, 32, g => {
+    rect(INK, 1, 14, 46, 18, g); rect('#f0e8d0', 2, 15, 44, 16, g); rect('#c8b898', 2, 15, 44, 3, g); rect('#b0a080', 2, 29, 44, 2, g);
+    for (let y = 0; y < 16; y++) { const i = Math.max(0, 5 - Math.floor(y / 2)); rect(INK, i, y, 48 - i * 2, 1, g); rect(y % 4 === 3 ? '#883020' : y % 4 === 0 ? '#f09068' : '#d06040', i + 1, y, 46 - i * 2, 1, g); }
+    for (let x = 6; x < 44; x += 4) for (let y = 1; y < 15; y += 4) rect('#a84830', x + (y % 8 > 3 ? 2 : 0), y, 1, 3, g);
+    rect(INK, 0, 16, 48, 1, g); rect(INK, 19, 19, 10, 13, g); rect('#886030', 20, 20, 8, 12, g); rect('#a87840', 20, 20, 3, 12, g); rect('#f8d048', 26, 26, 1, 1, g);
+    for (const x of [6, 34]) { rect(INK, x, 19, 9, 8, g); rect('#5890c8', x + 1, 20, 7, 6, g); rect('#a8d8f8', x + 1, 20, 3, 2, g); rect(INK, x + 4, 20, 1, 6, g); }
+  }),
+  ruka: art(48, 32, g => {
+    for (let y = 0; y < 32; y++) {
+      const half = Math.round(23.5 * Math.sqrt(1 - ((31 - y) / 32) ** 2));
+      for (let x = 24 - half; x < 24 + half; x++) {
+        const edge = x < 25 - half || x > 22 + half || y < 1 || y === 31, slope = (x - 23.5) / Math.max(half, 1);
+        let c = slope < -0.35 ? '#f0d080' : slope > 0.4 ? '#a87838' : '#d8a850';
+        if ((Math.floor(Math.abs(slope) * 9) + y) % 3 === 0) c = slope > 0.4 ? '#805820' : '#b88838';
+        if (y % 8 === 7) c = '#805820';
+        if (x > 17 && x < 30 && y > 14) c = x === 18 || x === 29 || y === 15 ? '#805820' : '#382830';
+        rect(edge ? INK : c, x, y, 1, 1, g);
+      }
+    }
+  }),
+  cannon: art(16, 16, g => { rect(INK, 1, 5, 14, 7, g); rect('#505868', 2, 6, 12, 5, g); rect('#98a0b8', 2, 6, 12, 1, g); rect(INK, 0, 4, 3, 9, g); rect('#788098', 1, 5, 1, 7, g); blob(g, 10, 12, 4, 4, WOOD); rect('#f8d048', 10, 12, 1, 1, g); }),
+  dummy: art(16, 16, g => { rect(INK, 7, 8, 3, 8, g); rect(WOOD[1], 8, 8, 1, 7, g); rect(INK, 1, 7, 14, 4, g); rect('#e8c050', 2, 8, 12, 2, g); blob(g, 8, 9, 4, 5, ['#b88828', '#e8c050', '#f8e080']); blob(g, 8, 3, 4, 3.6, ['#b88828', '#e8c050', '#f8e080']); rect('#d82828', 7, 8, 2, 2, g); }),
+  banner: art(16, 24, g => { rect(INK, 3, 0, 3, 24, g); rect(WOOD[2], 4, 1, 1, 22, g); rect(INK, 5, 2, 11, 11, g); rect('#3858a0', 6, 3, 9, 9, g); rect('#f8f8f0', 10, 4, 1, 7, g); rect('#f8f8f0', 7, 7, 7, 1, g); rect('#f8f8f0', 8, 5, 5, 5, g); rect('#3858a0', 9, 6, 1, 1, g); rect('#3858a0', 11, 6, 1, 1, g); rect('#3858a0', 9, 8, 1, 1, g); rect('#3858a0', 11, 8, 1, 1, g); }),
+  berry: art(16, 16, g => { blob(g, 6, 10, 3, 3, ['#481850', '#7a3090', '#c080d8']); blob(g, 10, 11, 3, 3, ['#481850', '#7a3090', '#c080d8']); rect('#308038', 7, 5, 4, 2, g); }),
+  arms: art(16, 16, g => { for (let i = 0; i < 12; i++) { rect(INK, 1 + i, 12 - i, 3, 3, g); rect(INK, 12 - i, 12 - i, 3, 3, g); } for (let i = 0; i < 12; i++) { rect('#e8f0f8', 2 + i, 13 - i, 1, 1, g); rect('#c89058', 13 - i, 13 - i, 1, 1, g); } }),
+  mazaItem: art(16, 16, g => { for (let i = 0; i < 8; i++) { rect(INK, 1 + i, 12 - i, 3, 3, g); } for (let i = 0; i < 8; i++) rect(WOOD[2], 2 + i, 13 - i, 1, 1, g); blob(g, 11, 5, 4.6, 4.6, WOOD); }),
+  arrow: art(16, 16, g => { for (let i = 0; i < 11; i++) rect(INK, 2 + i, 11 - i, 3, 3, g); for (let i = 0; i < 11; i++) rect(i > 7 ? '#d82828' : WOOD[2], 3 + i, 12 - i, 1, 1, g); }),
+  rewe: art(16, 22, g => { rect(INK, 5, 0, 6, 22, g); rect(WOOD[1], 6, 1, 4, 20, g); rect(WOOD[2], 6, 1, 1, 20, g); rect(WOOD[0], 9, 1, 1, 20, g); for (let y = 6; y < 20; y += 4) { rect(INK, 6, y, 4, 1, g); rect('#f0d0a0', 6, y + 1, 4, 1, g); } rect(INK, 7, 2, 1, 1, g); rect(INK, 9, 2, 1, 1, g); rect('#308038', 2, 0, 3, 7, g); rect('#308038', 11, 0, 3, 7, g); rect('#68c858', 2, 0, 1, 7, g); }),
+  barrel: art(16, 16, g => { rect(INK, 3, 2, 10, 13, g); rect(INK, 2, 4, 12, 9, g); rect(WOOD[1], 4, 3, 8, 11, g); rect(WOOD[1], 3, 5, 10, 7, g); rect(WOOD[2], 5, 3, 2, 11, g); rect('#788098', 3, 5, 10, 1, g); rect('#788098', 3, 11, 10, 1, g); }),
+  fountain: art(32, 32, g => { blob(g, 15.5, 18, 15, 12, STONE); blob(g, 15.5, 17, 11, 8, ['#2870c8', '#3890e8', '#a8d8f8']); rect(INK, 13, 5, 6, 13, g); rect('#d0d8e0', 14, 6, 4, 11, g); rect('#a8d8f8', 11, 3, 10, 3, g); rect('#e8f8ff', 14, 1, 4, 3, g); }),
+  boat: art(48, 32, g => { rect(INK, 23, 0, 3, 22, g); rect('#f0e8d0', 9, 3, 13, 14, g); rect('#c8b898', 9, 14, 13, 3, g); rect('#f0e8d0', 27, 5, 12, 12, g); rect('#d82828', 14, 5, 3, 10, g); for (let i = 0; i < 9; i++) { rect(INK, 3 + i, 20 + i, 42 - i * 2, 1, g); rect(i < 2 ? WOOD[2] : i < 6 ? WOOD[1] : WOOD[0], 4 + i, 20 + i, 40 - i * 2, 1, g); } rect('#e8f8ff', 6, 28, 36, 1, g); }),
+  pot: art(16, 16, g => { blob(g, 8, 10, 5.4, 5, ['#884020', '#b86030', '#e89858']); rect(INK, 5, 3, 6, 3, g); rect('#e89858', 6, 4, 4, 1, g); rect('#f8f0d0', 4, 9, 8, 1, g); }),
+  wood: art(16, 16, g => { for (let i = 0; i < 3; i++) { rect(INK, 1, 3 + i * 4, 14, 5, g); rect(WOOD[1], 2, 4 + i * 4, 12, 3, g); rect(WOOD[2], 2, 4 + i * 4, 12, 1, g); rect('#f0d0a0', 2, 4 + i * 4, 2, 3, g); } rect('#e8e0c8', 7, 3, 2, 13, g); }),
+  basket: art(16, 16, g => { blob(g, 8, 10, 6.5, 5, ['#906020', '#c89040', '#f0c870']); blob(g, 6, 6, 2.6, 2.6, ['#803020', '#b85030', '#e88858']); blob(g, 10, 6, 2.6, 2.6, ['#803020', '#b85030', '#e88858']); }),
+  horn: art(16, 16, g => { ['................', '...........ooo..', '..........oyYo..', '.........oyyo...', '........oyyo....', '.oo....oyyo.....', 'oYyoooooyo......', 'oyyyyyyyo.......', '.oooooooo.......'].forEach((r, y) => [...r].forEach((p, x) => { if (p !== '.') rect(p === 'o' ? INK : p === 'Y' ? '#fff0b0' : '#e8c040', x, y + 3, 1, 1, g); })); }),
+  heart: art(8, 7, g => { ['.oo..oo.', 'orroorro', 'oRrrrrro', 'orrrrrro', '.orrrro.', '..orro..', '...oo...'].forEach((r, y) => [...r].forEach((p, x) => { if (p !== '.') rect(p === 'o' ? INK : p === 'R' ? '#f8a0a0' : '#e83838', x, y, 1, 1, g); })); })
+};
+const fireA = bake(FLAME, { y: '#f8d048', r: '#e84820', o: '#f08028', O: '#f08028', Y: '#f8d048', W: '#fff8d0', k: INK, b: '#885030' });
+TILE.fire = [fireA, mirror(fireA)];
+
+const GROUND = {
+  grass: ['#68c858', '#48a848', '#88d870'], hill: ['#98c860', '#70a848', '#b8e080'],
+  dirt: ['#d8b078', '#b88850', '#e8c898'], stone: ['#b8b4a8', '#908c84', '#d0ccc0'], ash: ['#a89888', '#80706a', '#c0b0a0'], winter: ['#98a878', '#708060', '#b8c098']
+};
+function paintGround(g, style, seed, w, h) {
+  const [base, dark, light] = GROUND[style], r = seeded(seed);
+  rect(base, 0, 0, w, h, g);
+  if (style === 'stone') {
+    for (let y = 0; y < h; y += 8) for (let x = (y / 8 % 2) * -6; x < w; x += 12) { rect(dark, x, y + 7, 12, 1, g); rect(dark, x + 11, y, 1, 8, g); if (r() < 0.4) rect(light, x + 1, y + 1, 8, 1, g); }
+    return;
+  }
+  for (let i = 0; i < w * h / 266; i++) {
+    const x = Math.floor(r() * (w - 4)), y = Math.floor(r() * (h - 4)), k = r();
+    if (style === 'dirt' || style === 'ash') { rect(k < 0.5 ? dark : light, x, y, k < 0.25 ? 3 : 2, 1, g); continue; }
+    if (k < 0.55) { rect(dark, x, y, 1, 2, g); rect(dark, x + 3, y, 1, 2, g); rect(dark, x + 1, y + 2, 2, 1, g); rect(light, x + 1, y + 1, 1, 1, g); }
+    else if (k < 0.93) rect(light, x, y, 3, 1, g);
+    else { rect('#f8f8f0', x, y, 3, 3, g); rect('#f8c840', x + 1, y + 1, 1, 1, g); }
+  }
+}
+/* Dibuja un mapa completo en un lienzo; "over" recibe lo que tapa a los personajes */
+function paintMap(map, style, seed, tick) {
+  const w = map[0].length * T, h = map.length * T, base = makeCanvas(w, h), over = makeCanvas(w, h), g = base.g;
+  paintGround(g, style, seed, w, h);
+  const at = (x, y) => (map[y] && map[y][x]) || '';
+  const boats = [];
+  map.forEach((row, y) => row.forEach((t, x) => {
+    const px = x * T, py = y * T;
+    if (t === 'd') {
+      rect('#d8b078', px, py, T, T, g);
+      rect('#b88850', px + 3 + x * 5 % 8, py + 5, 2, 1, g); rect('#e8c898', px + x * 7 % 11, py + 11, 3, 1, g);
+      if (!'d=G'.includes(at(x, y - 1))) rect('#b88850', px, py, T, 1, g);
+      if (!'d=G'.includes(at(x, y + 1))) rect('#b88850', px, py + 15, T, 1, g);
+    }
+    if (t === 'w') for (let i = 0; i < 4; i++) { rect('#b88828', px + 1 + i * 4, py + 4, 1, 11, g); rect('#f8e080', px + i * 4, py + 2, 3, 5, g); rect('#e8c050', px + 1 + i * 4, py + 1, 1, 7, g); }
+    if (t === 'm') { rect('#587850', px, py, T, T, g); rect('#486840', px + x * 5 % 6, py + 4, 8, 3, g); rect('#78a0a0', px + 3, py + 10 + (tick + x) % 2, 9, 2, g); if ((x + y) % 2) for (let i = 0; i < 3; i++) { rect('#a8b858', px + 2 + i * 5, py + 1, 1, 9, g); rect('#805028', px + 2 + i * 5, py, 1, 3, g); } }
+    if ('~V=uNl'.includes(t)) {
+      const sea = t === 'V' || t === 'N', [w1, w2, w3] = sea ? ['#2060b0', '#184890', '#4890d8'] : ['#3890e8', '#2870c8', '#68b8f8'];
+      rect(w1, px, py, T, T, g);
+      for (let i = 0; i < 4; i++) rect(i % 2 ? w3 : w2, px + (x * 7 + i * 9 + tick * 2) % 12, py + 2 + i * 4, 4, 1, g);
+      const wet = c => c === '' || '~V=uNl'.includes(c), foam = '#e8f8ff';
+      if (!wet(at(x, y - 1))) { rect('#885830', px, py, T, 3, g); rect(foam, px, py + 3 + (tick + x) % 2, T, 1, g); }
+      if (!wet(at(x, y + 1))) rect(foam, px, py + 14 - (tick + x) % 2, T, 1, g);
+      if (!wet(at(x - 1, y))) rect(foam, px + (tick + y) % 2, py, 1, T, g);
+      if (!wet(at(x + 1, y))) rect(foam, px + 15 - (tick + y) % 2, py, 1, T, g);
+      if (t === '=') g.drawImage(TILE.bridge, px, py);
+    }
+    const img = { o: 'rock', h: 'hay', '#': 'wall', P: 'palisade', G: 'gate', M: 'cliff', X: 'ruin', b: 'bush', B: 'barrel' }[t];
+    if (img) { if (t === 'o' || t === 'h' || t === 'X') rect('#18202838', px + 1, py + 13, 14, 3, g); g.drawImage(TILE[img], px, py); }
+    if (t === 'Y') { rect('#18202838', px + 2, py + 13, 12, 3, g); g.drawImage(TILE.rewe, px, py - 6); over.g.drawImage(TILE.rewe, 0, 0, 16, 6, px, py - 6, 16, 6); }
+    if (t === 'O' && at(x - 1, y) !== t && at(x, y - 1) !== t) g.drawImage(TILE.fountain, px, py);
+    if (t === 'N' && at(x - 1, y) !== t && at(x, y - 1) !== t) boats.push([px, py]);
+    if (t === 'T' || t === 'A') {
+      const tree = TILE[t === 'T' ? 'tree' : 'araucaria'];
+      rect('#18202838', px + 1, py + 13, 14, 3, g);
+      g.drawImage(tree, px - 1, py - 5);
+      over.g.drawImage(tree, 0, 0, 18, 5, px - 1, py - 5, 18, 5);
+    }
+    if ((t === 'C' || t === 'R') && at(x - 1, y) !== t && at(x, y - 1) !== t) g.drawImage(t === 'C' ? TILE.casa : TILE.ruka, px, py);
+  }));
+  for (const [x, y] of boats) g.drawImage(TILE.boat, x, y + tick % 2);
+  return { base, over };
+}
+
+/* ==================== Fuente 5x7 ==================== */
+const FONT = ('000000000000005F00000007000700147F147F14242A7F2A12231308646236495620500008070300001C2241000041221C002A1C7F1C2A08083E0808008070300008080808080000606000' +
+  '20100804023E5149453E00427F400072494949462141494D331814127F1027454545393C4A49493141211109073649494936464949291E000014000000403400000008142241141414141400412214080201590906' +
+  '3E415D594E7C1211127C7F494949363E414141227F4141413E7F494949417F090909013E414151737F0808087F00417F41002040413F017F081422417F404040407F021C027F7F0408107F3E4141413E7F090909063E4151215E7F09192946' +
+  '264949493203017F01033F4040403F1F2040201F3F4038403F631408146303047804036159494D43007F4141410204081020004141417F04020102044040404040000307080020545478407F284444383844444428384444287F3854545418' +
+  '00087E090218A4A49C787F0804047800447D40002040403D007F1028440000417F40007C047804787C080404783844444438FC1824241818242418FC7C080404084854545424' +
+  '04043F44243C4040207C1C2040201C3C4030403C44281028444C9090907C4464544C44').match(/../g).map(h => parseInt(h, 16));
+const EXTRA = { '¡': [0, 0, 0x7D, 0, 0], '¿': [0x30, 0x48, 0x4D, 0x40, 0x20] };
+const glyphs = new Map();
+function glyph(ch, color) {
+  const key = ch + color;
+  if (glyphs.has(key)) return glyphs.get(key);
+  const [base, mark] = ch.normalize('NFD'), code = (base.charCodeAt(0) - 32) * 5;
+  const cols = [...(EXTRA[base] || FONT.slice(code, code + 5))];
+  if (mark && base === 'i') cols[2] = 0x7C;
+  const c = makeCanvas(6, 10), top = base === base.toUpperCase() ? 0 : 2;
+  cols.forEach((bits, x) => { for (let y = 0; y < 8; y++) if (bits >> y & 1) rect(color, x, y + 2, 1, 1, c.g); });
+  if (mark === '\u0301') { rect(color, 2, top + 1, 1, 1, c.g); rect(color, 3, top, 1, 1, c.g); }
+  if (mark === '\u0303') for (let i = 0; i < 4; i++) rect(color, 1 + i, top + 1 - i % 2, 1, 1, c.g);
+  if (mark === '\u0308') { rect(color, 1, top + 1, 1, 1, c.g); rect(color, 3, top + 1, 1, 1, c.g); }
+  glyphs.set(key, c);
+  return c;
+}
+function text(str, x, y, color = '#404858', shadow = null, scale = 1) {
+  if (shadow) text(str, x + scale, y + scale, shadow, null, scale);
+  for (const ch of str.normalize('NFC')) {
+    if (ch !== ' ') ctx.drawImage(glyph(ch, color), x, y - 2 * scale, 6 * scale, 10 * scale);
+    x += 6 * scale;
+  }
+}
+const centerText = (str, y, color, shadow, scale = 1) => text(str, Math.floor((W - (str.length * 6 - 1) * scale) / 2), y, color, shadow, scale);
+function panel(x, y, w, h) {
+  rect('#384868', x + 1, y, w - 2, h); rect('#384868', x, y + 1, w, h - 2);
+  rect('#90a8c8', x + 1, y + 1, w - 2, h - 2); rect('#c8d8e8', x + 1, y + 1, w - 2, 1); rect('#c8d8e8', x + 1, y + 1, 1, h - 2);
+  rect('#f8f8f8', x + 3, y + 3, w - 6, h - 6); rect('#d8e0e8', x + 3, y + h - 4, w - 6, 1);
+}
+function chevron(dir, x, y, color) {
+  for (let i = 0; i < 4; i++) {
+    if (dir === DOWN) rect(color, x + i, y + i, 8 - i * 2, 1);
+    else if (dir === UP) rect(color, x + 3 - i, y + i, 2 + i * 2, 1);
+    else if (dir === LEFT) rect(color, x + i, y + 3 - i, 1, 2 + i * 2);
+    else rect(color, x + 3 - i, y + 3 - i, 1, 2 + i * 2);
+  }
+}
+
+/* ==================== Armas, luces y paisajes ==================== */
+/* Barra orientada: de a px a b px por delante del centro (cx, cy) */
+function bar(g, dir, cx, cy, a, b, thick, color) {
+  const h = thick / 2;
+  if (dir === RIGHT) rect(color, cx + a, cy - h, b - a, thick, g);
+  else if (dir === LEFT) rect(color, cx - b, cy - h, b - a, thick, g);
+  else if (dir === DOWN) rect(color, cx - h, cy + a, thick, b - a, g);
+  else rect(color, cx - h, cy - b, thick, b - a, g);
+}
+function paintWeapon(g, name, dir, cx, cy, tip) {
+  const B = (a, b, t, c) => bar(g, dir, cx, cy, a, b, t, c);
+  if (name === 'espada') { B(tip - 13, tip, 4, INK); B(tip - 12, tip - 1, 2, '#e8f0f8'); B(tip - 11, tip - 9, 8, INK); B(tip - 11, tip - 10, 6, '#e8c040'); }
+  else if (name === 'maza') { B(tip - 16, tip - 4, 4, INK); B(tip - 15, tip - 6, 2, WOOD[2]); B(tip - 9, tip, 10, INK); B(tip - 8, tip - 1, 8, WOOD[1]); B(tip - 8, tip - 5, 6, WOOD[2]); }
+  else if (name === 'lazo') { B(tip - 28, tip - 10, 4, INK); B(tip - 27, tip - 10, 2, WOOD[2]); B(tip - 11, tip, 12, INK); B(tip - 10, tip - 1, 10, '#f0d890'); B(tip - 9, tip - 2, 6, '#a88848'); }
+  else if (name !== 'zarpa') { B(tip - 24, tip - 4, 4, INK); B(tip - 23, tip - 4, 2, WOOD[2]); if (name === 'lanza') { B(tip - 7, tip - 1, 6, INK); B(tip - 6, tip, 2, '#f8f8f8'); B(tip - 6, tip - 3, 4, '#c0d0e0'); } }
+}
+const ICON = {};
+for (const k of ['vara', 'lanza', 'maza', 'lazo']) { ICON[k] = makeCanvas(18, 14); paintWeapon(ICON[k].g, k, RIGHT, 0, 7, 17); }
+const shade = (x, y, w = 12) => { rect('#18202840', x + 8 - w / 2, y + 13, w, 3); rect('#18202840', x + 9 - w / 2, y + 12, w - 2, 5); };
+function meter(x, y, w, f, color) { rect(INK, x, y, w, 4); rect('#485068', x + 1, y + 1, w - 2, 2); rect(color, x + 1, y + 1, Math.round((w - 2) * Math.max(0, f)), 2); }
+const mix = (a, b, f) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - f) + parseInt(b.slice(i, i + 2), 16) * f).toString(16).padStart(2, '0')).join('');
+function landscape(top, sky, sunY, ground) {
+  sky.forEach((c, i) => rect(c, 0, i * 16, W, 16));
+  for (let i = -20; i <= 20; i++) { const h = Math.floor(Math.sqrt(400 - i * i)); rect('#f8f0b0', 176 - h, sunY + i, h * 2, 1); }
+  ctx.drawImage(SCENE, 0, 0);
+  rect(ground[0], 0, 118, W, 42); rect(ground[1], 0, 118, W, 2);
+  for (let i = 0; i < 60; i++) rect(ground[i % 2 + 1], i * 71 % 240, 122 + i * 23 % 38, 3, 1);
+  for (const [x, y] of top) ctx.drawImage(TILE.araucaria, 0, 0, 18, 21, x, y, 36, 42);
+}
+const SCENE = art(W, H, g => {
+  const ridge = (pts, x) => { const i = pts.findIndex(p => p[0] > x), [a, b] = pts[i - 1], [c, d] = pts[i]; return [Math.round(b + (d - b) * (x - a) / (c - a)), d < b]; };
+  const far = [[0, 92], [30, 74], [48, 84], [84, 56], [112, 82], [140, 70], [168, 88], [204, 66], [241, 90]], near = [[0, 104], [50, 96], [110, 110], [170, 98], [241, 108]];
+  for (let x = 0; x < W; x++) {
+    const [a, up] = ridge(far, x), [b] = ridge(near, x);
+    rect(up ? '#88a0d0' : '#5870a8', x, a, 1, 110 - a, g);
+    rect(up ? '#ffffff' : '#c8d8f0', x, a, 1, Math.max(3, 84 - a) - (x * 7 % 5), g);
+    rect('#409858', x, b, 1, 122 - b, g); rect('#68c070', x, b, 1, 2, g);
+    if (x * 13 % 7 < 3) rect('#308048', x, b + 5 + x * 5 % 9, 2, 2, g);
+  }
+});
+function bigTitle(str, x, y, scale, c, dark) { for (const [a, b] of [[-1, 0], [1, 0], [0, -1], [0, 1], [2, 2], [1, 2], [2, 1]]) text(str, x + a, y + b, dark, null, scale); text(str, x, y, c, null, scale); }
+
+/* ==================== Audio ==================== */
+const audio = { ac: null, out: null, music: null, noise: null, muted: false, zone: '', step: 0, wait: 0 };
+function initAudio() {
+  if (audio.ac) { if (audio.ac.state === 'suspended') audio.ac.resume(); return; }
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return;
+  const ac = audio.ac = new AC();
+  audio.out = ac.createGain(); audio.out.gain.value = audio.muted ? 0 : 0.35; audio.out.connect(ac.destination);
+  audio.music = ac.createGain(); audio.music.gain.value = 0.32; audio.music.connect(audio.out);
+  audio.noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate);
+  const d = audio.noise.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function envelope(at, dur, vol, bus) {
+  const g = audio.ac.createGain();
+  g.gain.setValueAtTime(vol, at); g.gain.exponentialRampToValueAtTime(0.001, at + dur);
+  g.connect(bus || audio.out);
+  return g;
+}
+function tone(from, to, dur, vol = 0.4, delay = 0, type = 'square', bus = null) {
+  if (!audio.ac) return;
+  const at = audio.ac.currentTime + delay, o = audio.ac.createOscillator();
+  o.type = type; o.frequency.setValueAtTime(from, at); o.frequency.exponentialRampToValueAtTime(to, at + dur);
+  o.connect(envelope(at, dur, vol, bus)); o.start(at); o.stop(at + dur);
+}
+function hiss(freq, dur, vol) {
+  if (!audio.ac) return;
+  const at = audio.ac.currentTime, s = audio.ac.createBufferSource(), f = audio.ac.createBiquadFilter();
+  s.buffer = audio.noise; f.type = 'bandpass'; f.frequency.value = freq;
+  s.connect(f); f.connect(envelope(at, dur, vol)); s.start(at); s.stop(at + dur);
+}
+const hz = n => 440 * 2 ** ((n - 69) / 12);
+const melody = (notes, step, vol, type) => notes.forEach((n, i) => { if (n) tone(hz(n), hz(n), step * 1.6, vol, i * step, type); });
+const sfx = {
+  step: () => hiss(420, 0.05, 0.25),
+  gallop: () => { hiss(260, 0.06, 0.7); tone(120, 70, 0.05, 0.3, 0.07); },
+  alarm: () => { for (let i = 0; i < 4; i++) tone(i % 2 ? 660 : 990, i % 2 ? 640 : 970, 0.11, 0.4, i * 0.12); },
+  thrust: () => { hiss(2600, 0.1, 0.5); tone(700, 180, 0.09, 0.15); },
+  club: () => { hiss(300, 0.18, 1); tone(160, 45, 0.2, 0.6, 0, 'triangle'); },
+  hit: () => { hiss(800, 0.12, 0.9); tone(260, 70, 0.13, 0.4); },
+  shot: () => { hiss(1400, 0.16, 1); tone(180, 50, 0.12, 0.4); },
+  cannon: () => { hiss(200, 0.4, 1.4); tone(90, 30, 0.4, 0.7, 0, 'triangle'); },
+  thunder: () => { hiss(140, 0.9, 1.8); hiss(900, 0.2, 0.8); },
+  splash: () => hiss(1100, 0.35, 0.7),
+  talk: () => tone(620, 580, 0.025, 0.1),
+  ok: () => tone(880, 1100, 0.07, 0.2),
+  bad: () => tone(170, 110, 0.2, 0.35),
+  item: () => melody([67, 72, 76, 79], 0.08, 0.25),
+  horn: () => melody([60, 60, 67, 67, 72], 0.14, 0.4, 'sawtooth'),
+  lose: () => melody([64, 62, 59, 52], 0.17, 0.3),
+  clear: () => melody([67, 67, 72, 0, 71, 72, 76], 0.11, 0.3),
+  join: () => melody([60, 64, 67, 72, 67, 72, 76, 79], 0.1, 0.32),
+  level: () => melody([72, 76, 79, 84], 0.07, 0.28),
+  bow: () => { hiss(3200, 0.07, 0.35); tone(900, 420, 0.07, 0.12); },
+  bark: () => { tone(420, 220, 0.09, 0.3); tone(380, 200, 0.09, 0.3, 0.16); },
+  victory: () => melody([60, 64, 67, 72, 0, 67, 72, 76, 0, 74, 72, 74, 76, 79, 79, 84], 0.15, 0.35)
+};
+/* Música por zona: s = cuadros por paso, l = melodía, b = bajo (notas MIDI, 0 = silencio) */
+const MUSIC = {
+  title: { s: 13, l: [69, 0, 72, 74, 76, 0, 0, 74, 72, 0, 69, 0, 67, 0, 0, 0, 69, 0, 72, 74, 76, 0, 79, 0, 76, 74, 72, 0, 74, 0, 0, 0], b: [45, 0, 52, 0, 41, 0, 48, 0, 43, 0, 50, 0, 40, 0, 47, 0] },
+  night: { s: 20, l: [64, 0, 0, 0, 67, 0, 65, 0, 64, 0, 0, 0, 59, 0, 0, 0], b: [40, 0, 0, 0, 0, 0, 41, 0, 40, 0, 0, 0, 0, 0, 35, 0] },
+  town: { s: 12, l: [72, 0, 76, 0, 79, 0, 76, 0, 77, 0, 74, 0, 71, 0, 0, 0, 72, 0, 76, 0, 79, 81, 79, 0, 76, 74, 71, 0, 72, 0, 0, 0], b: [48, 0, 55, 0, 52, 0, 55, 0, 53, 0, 50, 0, 43, 0, 47, 0] },
+  field: { s: 11, l: [67, 0, 69, 71, 74, 0, 71, 0, 69, 0, 67, 0, 64, 0, 0, 0, 67, 0, 69, 71, 74, 0, 76, 0, 74, 0, 71, 0, 69, 0, 0, 0], b: [43, 0, 50, 0, 47, 0, 50, 0, 40, 0, 47, 0, 38, 0, 45, 0] },
+  camp: { s: 15, l: [57, 0, 60, 0, 64, 0, 62, 60, 57, 0, 55, 0, 57, 0, 0, 0], b: [33, 0, 33, 45, 33, 0, 33, 45, 31, 0, 31, 43, 33, 0, 33, 45] },
+  battle: { s: 8, l: [69, 0, 69, 72, 0, 69, 74, 0, 72, 0, 69, 67, 0, 69, 0, 0, 69, 0, 69, 72, 0, 74, 76, 0, 74, 0, 72, 69, 0, 67, 69, 0], b: [45, 45, 0, 45, 43, 43, 0, 43, 41, 41, 0, 41, 43, 43, 40, 40] },
+  fiesta: { s: 9, l: [67, 0, 67, 72, 0, 72, 76, 0, 74, 0, 72, 0, 74, 0, 67, 0, 69, 0, 69, 72, 0, 72, 77, 0, 76, 0, 74, 0, 72, 0, 0, 0], b: [48, 55, 48, 55, 48, 55, 43, 55, 41, 53, 41, 53, 43, 55, 48, 48] },
+  sad: { s: 18, l: [69, 0, 67, 0, 64, 0, 0, 0, 65, 0, 64, 0, 60, 0, 0, 0, 62, 0, 64, 0, 65, 0, 64, 62, 60, 0, 59, 0, 57, 0, 0, 0], b: [33, 0, 0, 40, 41, 0, 0, 36, 38, 0, 0, 45, 40, 0, 0, 40] },
+  boss: { s: 7, l: [64, 65, 64, 0, 70, 0, 69, 0, 64, 65, 64, 0, 62, 0, 61, 0, 64, 65, 64, 0, 71, 0, 72, 0, 70, 69, 65, 0, 64, 0, 0, 0], b: [40, 0, 40, 40, 0, 40, 41, 0, 40, 0, 40, 40, 0, 40, 46, 45] }
+};
+function updateMusic(zone) {
+  if (!audio.ac) return;
+  if (zone !== audio.zone) { audio.zone = zone; audio.step = 0; audio.wait = 20; }
+  if (!zone || audio.wait-- > 0) return;
+  const m = MUSIC[zone], l = m.l[audio.step % m.l.length], b = m.b[audio.step % m.b.length], d = m.s / 60;
+  if (l) tone(hz(l), hz(l), d * 1.8, 0.3, 0, 'square', audio.music);
+  if (b) tone(hz(b), hz(b), d * 1.7, 0.7, 0, 'triangle', audio.music);
+  audio.step++; audio.wait = m.s - 1;
+}
+/* La música se detiene cuando la pestaña o la app quedan ocultas */
+document.addEventListener('visibilitychange', () => { if (audio.ac) audio.ac[document.hidden ? 'suspend' : 'resume'](); });
+
+/* ==================== Reglas ==================== */
+const WEAPONS = {
+  vara: { reach: 16, width: 10, dmg: 3, time: 16, label: 'vara' },
+  lanza: { reach: 20, width: 10, dmg: 4, time: 16, label: 'lanza' },
+  maza: { reach: 15, width: 20, dmg: 7, time: 24, label: 'maza' },
+  lazo: { reach: 32, width: 12, dmg: 3, time: 20, label: 'lazo', dismount: true },
+  espada: { reach: 12, width: 10, dmg: 4, time: 16, label: 'espada' },
+  zarpa: { reach: 6, width: 10, dmg: 3, time: 14, label: 'zarpa' },
+  punos: { reach: 8, width: 14, dmg: 3, time: 14, label: 'zarpa', stun: 45 }
+};
+const LEVELS = [
+  { name: 'Very easy', note: ['Para disfrutar la historia.', 'Los golpes casi no duelen.'], hp: 0.5, dmg: 0.35, pace: 1.7, time: 1.6, see: 0.6, extra: -1, muday: 5 },
+  { name: 'Easy', note: ['Un viaje tranquilo.', 'Ideal para la primera vez.'], hp: 0.75, dmg: 0.6, pace: 1.3, time: 1.3, see: 0.8, extra: 0, muday: 4 },
+  { name: 'Normal', note: ['La aventura como fue pensada.', 'Hay que usar la cabeza.'], hp: 1, dmg: 1, pace: 1, time: 1, see: 1, extra: 0, muday: 3 },
+  { name: 'Hard', note: ['Más enemigos y más rápidos.', 'Cuida a tus compañeros.'], hp: 1.25, dmg: 1.35, pace: 0.85, time: 0.88, see: 1.15, extra: 1, muday: 2 },
+  { name: 'Very hard', note: ['Solo para toquis de guerra.', 'Cada error se paga caro.'], hp: 1.5, dmg: 1.75, pace: 0.7, time: 0.78, see: 1.3, extra: 1, muday: 1 }
+];
+/* ch = capítulo en que se une (contado desde 0) */
+const MATES = {
+  nancu: { name: 'Ñancu', look: 'nancu', ch: 7, hp: 22, bow: 'arrow', skill: 'Flechero: dispara de lejos.', talk: ['¿Te acuerdas del árbol grande de Andalién? Desde ahí aprendí a apuntar.', 'Mis flechas cantan. Las de ellos truenan. Prefiero las mías.', 'Yo cuido tu espalda, tú mira hacia adelante.'] },
+  tucapel: { name: 'Tucapel', look: 'tucapel', ch: 10, hp: 40, weapon: 'maza', speed: 0.55, skill: 'Maza: lento, pero demoledor.', talk: ['¿Cuándo peleamos? Ya hablamos demasiado.', 'Mi destino lo hago yo, a golpes de maza.', 'No le temo a nada que pueda caerse.'] },
+  chillican: { name: 'Chillicán', look: 'chillican', ch: 10, hp: 48, weapon: 'lanza', skill: 'Veterano: aguanta más que nadie.', talk: ['Un ejército descansado vale por tres.', 'He visto a muchos jefes gritar. Tú escuchas. Sigue así.', 'La fuerza sin justicia se nos vuelve en contra.'] },
+  trewa: { name: 'Trewa', look: 'trewa', ch: 12, hp: 24, weapon: 'zarpa', speed: 0.95, dog: true, skill: 'Perro: rápido, muerde primero.', talk: ['¡Guau! Trewa mueve la cola.', 'Trewa olfatea el viento y gruñe hacia el norte.', 'Trewa te trae un palo. Es un buen palo.'] },
+  millaray: { name: 'Millaray', look: 'millaray', ch: 15, hp: 32, weapon: 'lanza', speed: 0.75, skill: 'Lanza veloz: ataca sin pausa.', rest: 45, talk: ['Mi batallón no espera permiso para pelear.', 'Quien cuida la siembra también cuida la guerra.', 'Mi nombre es flor de oro, pero prefiero la lanza.'] },
+  guacolda: { name: 'Guacolda', look: 'guacolda', ch: 16, hp: 32, weapon: 'lanza', heal: true, skill: 'Cura al grupo en combate.', talk: ['Aquella noche en Santiago olía a naranjos. ¿Te acuerdas?', 'Déjame ver ese hombro. Siempre es el mismo hombro.', 'Donde vayas voy.'] },
+  rengo: { name: 'Rengo', look: 'rengo', ch: 17, hp: 44, weapon: 'punos', speed: 0.65, skill: 'Luchador: aturde al enemigo.', talk: ['¿Otra vuelta de lucha? Esta vez te gano.', 'Las armas se rompen. Los brazos se acostumbran.', 'Si alguien te molesta, me lo pasas.'] },
+  orompello: { name: 'Orompello', look: 'orompello', ch: 17, hp: 34, weapon: 'espada', speed: 0.85, rest: 40, skill: 'Ágil: entra y sale del combate.', talk: ['¿Viste la celada? Me queda perfecta.', 'Leucotón lanza bien. No se lo digas.', 'Pierdo mal, lo sé. Por eso entreno.'] },
+  leucoton: { name: 'Leucotón', look: 'leucoton', ch: 17, hp: 34, bow: 'dart', skill: 'Dardos: pocos, pero muy fuertes.', talk: ['Un dardo, un problema menos.', 'Orompello es rápido. Cuando se calme, será grande.', 'El viento avisa. Hay que escucharlo.'] }
+};
+const FOES = {
+  soldado: { look: 'soldado', hp: 12, speed: 0.5, ai: 'melee', xp: 4 },
+  capitan: { look: 'capitan', hp: 40, speed: 0.55, ai: 'boss', boss: true, name: 'Capitán', xp: 16 },
+  jinete: { look: 'soldado', hp: 9, speed: 0.8, ai: 'rider', mount: true, xp: 6 },
+  gomez: { look: 'capitan', hp: 34, speed: 0.9, ai: 'rider', mount: true, boss: true, name: 'Gómez de Almagro', xp: 18 },
+  arcabucero: { look: 'arcabucero', hp: 8, speed: 0.4, ai: 'shooter', xp: 5 },
+  canon: { look: 'cannon', hp: 12, speed: 0, ai: 'cannon', fixed: true, xp: 5 },
+  dummy: { look: 'dummy', hp: 6, speed: 0, ai: 'idle', fixed: true, xp: 1 },
+  puma: { look: 'puma', hp: 5, speed: 0.6, ai: 'puma', weapon: 'zarpa', windup: 50, rest: 90, xp: 3 },
+  perro: { look: 'perro', hp: 6, speed: 0.85, ai: 'melee', weapon: 'zarpa', windup: 26, rest: 60, xp: 3 },
+  guardia: { look: 'soldado', hp: 1, speed: 0.5, ai: 'patrol', xp: 0 },
+  rival: { look: 'tucapel', hp: 34, speed: 0.6, ai: 'boss', boss: true, spar: true, xp: 14 },
+  valdivia: { look: 'valdivia', hp: 80, speed: 0.6, ai: 'boss', boss: true, name: 'Pedro de Valdivia', xp: 40 },
+  villagra: { look: 'villagra', hp: 105, speed: 0.65, ai: 'boss', boss: true, pistol: true, name: 'Francisco de Villagra', xp: 60 }
+};
+
+/* ==================== Partida guardada y estado ==================== */
+const SAVE_KEY = 'lautaro-joven-libertador';
+const save = { diff: 2, best: 0, started: false, lvl: 1, xp: 0, active: [], muday: 3, rival: 'orompello' };
+try { Object.assign(save, JSON.parse(localStorage.getItem(SAVE_KEY) || '{}')); } catch { save.started = false; }
+function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch { save.volatile = true; } }
+const D = () => LEVELS[save.diff];
+
+const game = {
+  state: 'TITLE', chapter: 0, scene: 0, frame: 0, cursor: 0, menu: 0, back: 'TITLE', pick: 2, map: [], layers: [], actors: [], npcs: [], items: [], shots: [], fx: [], hazards: [],
+  player: null, steed: null, trail: [], joined: [], task: 0, ts: {}, check: null, dialog: null, fade: null, toast: null, alert: 0, dying: 0, reason: '', scroll: 0, shake: 0, flash: 0,
+  bolt: null, escaped: 0, broken: false, rally: 0, hornWait: 0, lazy: 0, card: 0, pause: null, cam: { x: 0, y: 0 }
+};
+const chapter = () => STORY[game.chapter];
+const step = () => chapter().steps[game.task];
+/* Propiedad vigente: la fija un paso de la misma escena, la escena o el capítulo */
+function cur(name) {
+  const c = chapter();
+  for (let i = game.task; i >= 0; i--) {
+    if (name in c.steps[i]) return c.steps[i][name];
+    if ('scene' in c.steps[i]) break;
+  }
+  const s = c.scenes[game.scene];
+  return name in s ? s[name] : c[name];
+}
+const foes = () => game.actors.filter(a => a.team === 'foe' && a.hp > 0);
+const puff = (x, y, kind = 'hit') => game.fx.push({ x, y, t: 14, kind });
+const number = (x, y, val, color) => game.fx.push({ x, y, t: 34, kind: 'num', val: String(val), color });
+const toast = msg => { if (msg) game.toast = { msg, t: 230 }; };
+const mapW = () => game.map[0].length * T, mapH = () => game.map.length * T;
+
+/* ==================== Compañeros y experiencia ==================== */
+const team = () => Object.keys(MATES).filter(id => (MATES[id].ch < game.chapter || game.joined.includes(id)) && !(['orompello', 'leucoton'].includes(id) && id !== save.rival));
+function activeMates() {
+  const all = team(), on = save.active.filter(id => all.includes(id));
+  return on.length || !all.length || save.active.includes('ninguno') ? on.slice(0, 3) : all.slice(-3);
+}
+function spawnMates() {
+  game.actors = game.actors.filter(a => !a.mate);
+  if (cur('solo')) return;
+  activeMates().forEach((id, i) => {
+    const m = new Ally(MATES[id].look, 0, 0, MATES[id]);
+    const [dx, dy] = [[-14, 0], [14, 0], [0, 14]][i], { x, y } = game.player, free = !blocked(game.player, x + dx, y + dy);
+    Object.assign(m, { x: free ? x + dx : x, y: free ? y + dy : y, mate: id, place: i });
+    game.actors.push(m);
+  });
+}
+function join(id) {
+  if (!game.joined.includes(id)) game.joined.push(id);
+  save.active = [id, ...activeMates().filter(o => o !== id)].slice(0, 3);
+  spawnMates(); sfx.join();
+}
+const needXp = () => 14 + save.lvl * 8;
+const maxHp = () => 24 + save.lvl * 3;
+function gainXp(n) {
+  save.xp += n;
+  while (save.xp >= needXp() && save.lvl < 20) {
+    save.xp -= needXp(); save.lvl++;
+    const p = game.player;
+    p.max = maxHp(); p.hp = Math.min(p.max, p.hp + 8);
+    number(p.x, p.y - 8, 'NIVEL ' + save.lvl, '#f8e048'); sfx.level();
+  }
+}
+
+/* ==================== Física y caminos ==================== */
+const SOLID = '#ToAPGMXhFfCR~VBYON';
+const box = (e, x = e.x, y = e.y) => ({ x: x + 2, y: y + 2, w: 12, h: 12 });
+const overlap = (a, b) => a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+const dist = (a, b) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+const tileAt = (px, py) => { const row = game.map[Math.floor(py / T)]; return row ? row[Math.floor(px / T)] : undefined; };
+const solidAt = (px, py) => { const t = tileAt(px, py); return t === undefined || SOLID.includes(t); };
+function blocked(e, x, y) {
+  const b = box(e, x, y), r = b.x + 11.99, d = b.y + 11.99;
+  if (solidAt(b.x, b.y) || solidAt(r, b.y) || solidAt(b.x, d) || solidAt(r, d)) return true;
+  const to = { x, y };
+  if (game.npcs.some(n => n !== e && !n.flat && overlap(b, box(n)) && dist(n, to) < dist(n, e))) return true;
+  if (e.wanders && overlap(b, box(game.player))) return true;
+  return game.actors.some(o => o !== e && o.fixed && o.hp > 0 && !(o.convoy && e === game.player) && overlap(b, box(o)) && dist(o, to) < dist(o, e));
+}
+/* Avanza y, si choca con una esquina, se desliza hasta 7 px para rodearla */
+function slide(e, dir, speed) {
+  const nx = e.x + DX[dir] * speed, ny = e.y + DY[dir] * speed;
+  if (!blocked(e, nx, ny)) { e.x = nx; e.y = ny; return true; }
+  for (let off = 1; off <= 7; off++) for (const s of [-1, 1]) {
+    const sx = DY[dir] ? s : 0, sy = DX[dir] ? s : 0;
+    if (!blocked(e, nx + sx * off, ny + sy * off) && !blocked(e, e.x + sx * speed, e.y + sy * speed)) { e.x += sx * speed; e.y += sy * speed; return true; }
+  }
+  return false;
+}
+const dirTo = (a, b) => { const dx = b.x - a.x, dy = b.y - a.y; return Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? RIGHT : LEFT) : (dy > 0 ? DOWN : UP); };
+function frontBox(e, length, width) {
+  const cx = e.x + 8, cy = e.y + 8, h = width / 2;
+  if (e.dir === RIGHT) return { x: cx + 6, y: cy - h, w: length, h: width };
+  if (e.dir === LEFT) return { x: cx - 6 - length, y: cy - h, w: length, h: width };
+  if (e.dir === DOWN) return { x: cx - h, y: cy + 6, w: width, h: length };
+  return { x: cx - h, y: cy - 6 - length, w: width, h: length };
+}
+const cell = e => [Math.floor((e.x + 8) / T), Math.floor((e.y + 8) / T)];
+/* Primer paso del camino más corto entre dos puntos (búsqueda en anchura desde el destino) */
+function nextCell(from, to) {
+  const cols = game.map[0].length, rows = game.map.length, [fx, fy] = cell(from), [tx, ty] = cell(to), goal = fy * cols + fx, start = ty * cols + tx;
+  if (goal === start) return null;
+  const walls = new Set(game.npcs.filter(n => !n.flat && n !== to).map(n => { const [x, y] = cell(n); return y * cols + x; }));
+  for (const a of game.actors) if (a.fixed && !a.convoy && a !== to && a !== from && a.hp > 0) { const [x, y] = cell(a); walls.add(y * cols + x); }
+  const seen = new Int32Array(cols * rows).fill(-1), queue = [start];
+  seen[start] = start;
+  for (let i = 0; i < queue.length; i++) {
+    const c = queue[i], x = c % cols, y = (c - x) / cols;
+    for (let d = 0; d < 4; d++) {
+      const nx = x + DX[d], ny = y + DY[d], n = ny * cols + nx;
+      if (nx < 0 || ny < 0 || nx >= cols || ny >= rows || seen[n] >= 0) continue;
+      if (n === goal) return [x, y];
+      if (SOLID.includes(game.map[ny][nx]) || walls.has(n)) continue;
+      seen[n] = c; queue.push(n);
+    }
+  }
+  return null;
+}
+
+/* ==================== Entidades ==================== */
+/* Los aliados ayudan, pero no ganan solos: si Lautaro lleva 5 segundos sin pelear, no rematan */
+const aided = (by, foe, dmg) => foe.team === 'foe' && by !== game.player && game.lazy > 300 ? Math.min(dmg, foe.hp - 1) : dmg;
+
+class Actor {
+  constructor(look, side, cx, cy, hp) {
+    Object.assign(this, { look, team: side, x: cx * T, y: cy * T, hp, max: hp, dir: DOWN, face: RIGHT, walk: 0, moving: false, inv: 0, kb: 0, kbDir: 0, atk: 0, wind: 0, cool: 0, stun: 0, weapon: null, mount: false, fixed: false, safe: 18, rest: 50, windup: 20, speed: 0.5, way: null, wayT: 0 });
+  }
+  get extended() { return this.atk > 3 && this.atk <= this.weapon.time - 4; }
+  get power() { return this.weapon.dmg; }
+  attack() { this.atk = this.weapon.time; this.moving = false; (this.weapon === WEAPONS.maza ? sfx.club : sfx.thrust)(); }
+  hurt(dmg, dir, weapon = null) {
+    if (this.inv > 0 || this.hp <= 0 || dmg <= 0) return false;
+    if (this.team === 'hero') dmg = Math.max(1, Math.round(dmg * D().dmg));
+    this.hp = Math.max(0, this.hp - dmg);
+    Object.assign(this, { inv: this.safe, wind: 0, atk: 0, stun: weapon && weapon.stun ? weapon.stun : 0 });
+    if (!this.fixed) { this.kb = 4; this.kbDir = dir; }
+    number(this.x, this.y, dmg, this.team === 'hero' ? '#f87868' : '#f8f8f8');
+    puff(this.x, this.y); sfx.hit();
+    return true;
+  }
+  /* Devuelve true si el personaje puede decidir en este cuadro */
+  body() {
+    if (this.inv > 0) this.inv--;
+    if (this.cool > 0) this.cool--;
+    if (this.kb > 0) {
+      this.kb--;
+      const nx = this.x + DX[this.kbDir] * 2, ny = this.y + DY[this.kbDir] * 2;
+      if (!blocked(this, nx, ny)) { this.x = nx; this.y = ny; }
+      else if (this.team === 'foe' && tileAt(nx + 8 + DX[this.kbDir] * 6, ny + 8 + DY[this.kbDir] * 6) === 'V') { this.hp = 0; this.kb = 0; puff(nx, ny + 8, 'splash'); sfx.splash(); }
+      return false;
+    }
+    if (this.stun > 0) { this.stun--; this.moving = false; return false; }
+    if (this.atk > 0) {
+      if (this.extended) {
+        const area = frontBox(this, this.weapon.reach, this.weapon.width);
+        for (const o of game.actors) if (o.team !== this.team && o.hp > 0 && overlap(area, box(o))) o.hurt(aided(this, o, this.power), this.dir, this.weapon);
+      }
+      if (this.atk > 0 && --this.atk === 0) this.cool = this.rest;
+      return false;
+    }
+    return true;
+  }
+  get pace() { return this.speed * (tileAt(this.x + 8, this.y + 8) === 'm' && this.team === 'foe' ? 0.35 : 1); }
+  /* Sigue el camino hacia el objetivo; true cuando está alineado y a distancia de ataque */
+  chase(target, engage) {
+    const dx = target.x - this.x, dy = target.y - this.y, ax = Math.abs(dx), ay = Math.abs(dy), horizontal = ax >= ay;
+    const toX = dx > 0 ? RIGHT : LEFT, toY = dy > 0 ? DOWN : UP, major = horizontal ? toX : toY, minor = horizontal ? toY : toX;
+    const far = Math.max(ax, ay) - 12;
+    if (far <= engage && Math.min(ax, ay) <= 5) { this.dir = major; this.moving = false; return true; }
+    let dir = far <= engage ? minor : major;
+    if (Math.max(ax, ay) > T + 4) {
+      if (--this.wayT <= 0) { this.way = nextCell(this, target); this.wayT = 10; }
+      if (this.way) {
+        const wx = this.way[0] * T - this.x, wy = this.way[1] * T - this.y, [cx, cy] = cell(this);
+        if (this.way[0] === cx && this.way[1] === cy) this.wayT = 0;
+        const sideways = this.way[0] !== cx, off = sideways ? wy : wx;
+        if (Math.abs(off) > 1.5) dir = sideways ? (wy > 0 ? DOWN : UP) : (wx > 0 ? RIGHT : LEFT);
+        else if (Math.abs(wx) + Math.abs(wy) > 1) dir = Math.abs(wx) > Math.abs(wy) ? (wx > 0 ? RIGHT : LEFT) : (wy > 0 ? DOWN : UP);
+      }
+    }
+    this.dir = dir;
+    this.moving = slide(this, dir, this.pace);
+    if (this.moving) this.walk += 0.6;
+    return false;
+  }
+  melee(target) {
+    if (this.wind > 0) { if (--this.wind === 0) this.attack(); return; }
+    if (this.chase(target, this.weapon.reach - 3) && this.cool === 0) this.wind = this.windup;
+  }
+  nearest(side, max = 9999) {
+    let best = null;
+    for (const o of game.actors) if (o.team === side && o.hp > 0 && dist(this, o) < max && (!best || dist(this, o) < dist(this, best))) best = o;
+    return best;
+  }
+  shootAt(target, speed, kind, dmg) {
+    const dx = target.x - this.x, dy = target.y - this.y, d = Math.hypot(dx, dy) || 1;
+    game.shots.push(new Projectile(this.x + 8 + dx / d * 9, this.y + 8 + dy / d * 9, dx / d * speed, dy / d * speed, kind, this.team, dmg));
+    if (kind === 'bullet') { puff(this.x + dx / d * 8, this.y + dy / d * 8, 'smoke'); sfx.shot(); } else sfx.bow();
+  }
+}
+
+class Player extends Actor {
+  constructor(look, cx, cy) {
+    super(look, 'hero', cx, cy, maxHp());
+    Object.assign(this, { dir: UP, safe: 45, rest: 4, still: 0 });
+  }
+  get power() { return this.weapon.dmg + Math.floor(save.lvl * 0.35) + (game.rally ? 2 : 0); }
+  get hidden() { return cur('camo') && (this.still > 12 || tileAt(this.x + 8, this.y + 8) === 'b'); }
+  hurt(dmg, dir, weapon) {
+    const done = super.hurt(dmg, dir, weapon);
+    if (done) { game.shake = 6; if (game.scroll) this.kb = 0; }
+    return done;
+  }
+  update() {
+    this.moving = false; this.still++;
+    if (!this.body()) return;
+    if (hit('ok') && interact()) return;
+    if (hit('horn')) blowHorn();
+    if (hit('attack') && this.weapon && this.cool === 0) { this.still = 0; game.lazy = 0; this.attack(); return; }
+    if (!input.held.length) return;
+    this.dir = MOVE[input.held[input.held.length - 1]];
+    if (DX[this.dir] && !game.scroll) this.face = this.dir;
+    this.moving = slide(this, this.dir, this.mount ? 1.8 : cur('camo') ? 0.75 : tileAt(this.x + 8, this.y + 8) === 'm' ? 0.9 : 1.2);
+    if (!this.moving) return;
+    this.still = 0; this.walk++;
+    if (!game.scroll) { game.trail.unshift({ x: this.x, y: this.y, dir: this.dir }); if (game.trail.length > 60) game.trail.pop(); }
+    if (this.mount && !game.scroll) { if (this.walk % 14 === 0) sfx.gallop(); } else if (!this.mount && this.walk % 16 === 0) sfx.step();
+  }
+}
+/* El cuerno reúne al grupo: más daño, más rapidez y enemigos aturdidos */
+function blowHorn() {
+  if (!cur('horn')) return;
+  if (game.hornWait > 0) { sfx.bad(); return; }
+  game.rally = 330; game.hornWait = Math.round(1100 * D().pace); sfx.horn(); toast('¡A la carga!');
+  for (const f of foes()) if (!f.boss && f.ai !== 'patrol' && dist(f, game.player) < 90) f.stun = 50;
+  for (const a of game.actors) if (a.team === 'hero' && !a.fixed) a.cool = 0;
+}
+
+class Enemy extends Actor {
+  constructor(kind, cx, cy, opt = {}) {
+    const f = FOES[kind], hp = kind === 'guardia' ? 1 : Math.max(1, Math.round(f.hp * D().hp * (1 + game.chapter * 0.04)));
+    super(f.look, 'foe', cx, cy, hp);
+    Object.assign(this, f, { kind, hp, max: hp, weapon: WEAPONS[f.weapon || 'espada'], dir: LEFT, face: LEFT, t: 0, dash: 0, mode: 'aim' }, opt);
+    this.windup = Math.round((f.windup || 24) * D().pace); this.rest = Math.round((f.rest || 60) * D().pace);
+  }
+  get power() { return this.boss ? 6 : this.weapon.dmg; }
+  hurt(dmg, dir, weapon) {
+    if (this.kind === 'valdivia' && !game.broken && this.hp - dmg <= this.max * 0.6) {
+      if (this.inv > 0) return false;
+      game.broken = true;
+      const p = game.player;
+      this.hp = Math.round(this.max * 0.6); this.inv = 60; this.stun = 90; p.weapon = null; p.atk = 0;
+      game.items.push({ kind: 'mazaItem', x: (p.x < mapW() / 2 ? game.map[0].length - 4 : 3) * T, y: 5 * T });
+      sfx.hit();
+      say(['La lanza queda clavada en un escudo. ¡Lautaro está desarmado!', 'Entre las ruinas hay una maza de madera. ¡Recógela!']);
+      return true;
+    }
+    if (weapon && weapon.dismount && this.mount && this.inv === 0) {
+      Object.assign(this, { mount: false, kind: 'soldado', ai: 'melee', speed: 0.5, inv: 20, stun: 70, dash: 0, wind: 0, mode: 'aim' });
+      game.fx.push({ x: this.x, y: this.y, t: 60, kind: 'horse' });
+      sfx.hit(); sfx.gallop();
+      return true;
+    }
+    const done = super.hurt(dmg, dir, weapon);
+    if (done) { this.dash = 0; if (this.mode === 'charge') { this.mode = 'rest'; this.t = 40; } if (this.boss) { this.kb = 2; this.stun = Math.min(this.stun, 15); } }
+    return done;
+  }
+  update() {
+    if (this.ai === 'patrol') { this.patrolStep(); return; }
+    const p = game.player;
+    if (!this.fixed && this.hp > 0 && this.kind !== 'puma' && overlap(box(this), box(p))) p.hurt(3, dirTo(this, p));
+    if (!this.body()) return;
+    for (const o of game.actors) if (o !== this && o.team === 'foe' && !o.fixed && dist(o, this) < 9 && !this.fixed) {
+      const d = this.x === o.x && this.y === o.y ? game.frame % 4 : OPP[dirTo(this, o)];
+      if (!blocked(this, this.x + DX[d] * 0.4, this.y + DY[d] * 0.4)) { this.x += DX[d] * 0.4; this.y += DY[d] * 0.4; }
+    }
+    const target = this.nearest('hero');
+    if (this.flee) {
+      this.chase({ x: mapW() - 20, y: this.fleeY ?? this.y }, 0);
+      if (this.x >= mapW() - 26) { this.hp = 0; this.gone = true; game.escaped++; sfx.bad(); toast('Escaparon ' + game.escaped + ' de ' + step().maxEscape); }
+      return;
+    }
+    if (!target) { this.moving = false; return; }
+    this['ai_' + this.ai](target);
+    if (DX[this.dir]) this.face = this.dir;
+  }
+  ai_idle() { this.moving = false; }
+  ai_melee(target) { this.melee(target); }
+  ai_puma(target) { this.melee(game.actors.find(a => a.convoy) || target); }
+  ai_cannon() {
+    const every = Math.round(180 * Math.max(0.85, D().pace));
+    if (++this.t % every !== this.phase % every) return;
+    game.shots.push(new Projectile(this.x + 8 + DX[this.dir] * 10, this.y + 8 + DY[this.dir] * 10, DX[this.dir] * 1.7, DY[this.dir] * 1.7, 'ball', 'foe', 5));
+    puff(this.x + DX[this.dir] * 10, this.y + DY[this.dir] * 10, 'smoke');
+    if (dist(this, game.player) < 200) sfx.cannon();
+  }
+  ai_shooter(target) {
+    this.moving = false;
+    if (this.wind > 0) { if (--this.wind === 0) { this.shootAt(target, 2, 'bullet', 4); this.cool = Math.round(120 * D().pace); } return; }
+    if (dist(this, target) > 150) { if (!cur('camo')) this.chase(target, 90); return; }
+    this.dir = dirTo(this, target);
+    if (this.cool === 0 && !(target === game.player && target.hidden)) this.wind = Math.round(40 * D().pace);
+  }
+  ai_rider(target) {
+    const dx = target.x - this.x, dy = target.y - this.y;
+    this.moving = false;
+    if (this.mode === 'rest') { if (--this.t <= 0) this.mode = 'aim'; return; }
+    if (this.mode === 'charge') {
+      this.moving = true; this.walk += 1.4;
+      const mud = tileAt(this.x + 8, this.y + 8) === 'm';
+      if (--this.t <= 0 || !slide(this, this.dir, mud ? 0.5 : 1.9)) { this.mode = 'rest'; this.t = mud ? 110 : 55; return; }
+      if (this.t % 12 === 0) sfx.gallop();
+      for (const o of game.actors) if (o.team === 'hero' && o !== game.player && o.hp > 0 && overlap(box(this), box(o))) o.hurt(4, this.dir);
+      return;
+    }
+    if (this.wind > 0) { if (--this.wind === 0) { this.mode = 'charge'; this.t = 60; } return; }
+    if ((Math.abs(dx) < 7 || Math.abs(dy) < 7) && dist(this, target) < 130) { this.dir = dirTo(this, target); this.wind = Math.round(28 * D().pace); return; }
+    this.chase(dist(this, target) > 90 ? target : { x: Math.abs(dx) < Math.abs(dy) ? target.x : this.x, y: Math.abs(dx) < Math.abs(dy) ? this.y : target.y }, 0);
+  }
+  ai_boss(target) {
+    this.t++;
+    if (this.dash > 0) {
+      this.dash--; this.moving = true; this.walk += 1.5;
+      const nx = this.x + DX[this.dir] * 2.3, ny = this.y + DY[this.dir] * 2.3;
+      if (blocked(this, nx, ny)) { this.dash = 0; this.stun = 45; game.shake = 5; } else { this.x = nx; this.y = ny; }
+      if (this.dash === 0 && !this.stun) this.stun = 30;
+      return;
+    }
+    if (this.charging > 0) { if (--this.charging === 0) { this.dash = 34; sfx.gallop(); } return; }
+    if (this.wind === 0 && this.t > 170 && dist(this, target) < 130) {
+      this.t = 0; this.moving = false; this.dir = dirTo(this, target);
+      if (this.pistol && dist(this, target) > 50 && (this.trick = !this.trick)) { this.shootAt(target, 2.1, 'bullet', 5); this.stun = 25; } else this.charging = Math.round(32 * D().pace);
+      return;
+    }
+    this.melee(target);
+  }
+  visionLength() {
+    const max = 48 * D().see;
+    let n = 0;
+    while (n < max && !solidAt(this.x + 8 + DX[this.dir] * (8.5 + n), this.y + 8 + DY[this.dir] * (8.5 + n))) n++;
+    return n;
+  }
+  sees(p) {
+    const dx = p.x - this.x, dy = p.y - this.y, along = dx * DX[this.dir] + dy * DY[this.dir], across = Math.abs(dx * DY[this.dir] + dy * DX[this.dir]);
+    return along > 0 && along <= 14 + this.visionLength() && across <= 8 + along * 0.08;
+  }
+  patrolStep() {
+    const p = game.player, sign = DX[this.dir] + DY[this.dir], axis = DX[this.dir] ? 'x' : 'y';
+    if (this.pause > 0) { this.moving = false; if (--this.pause === 0) this.dir = OPP[this.dir]; }
+    else { this[axis] += sign * 0.5; this.moving = true; this.walk++; if (this[axis] === this.range[sign > 0 ? 1 : 0]) this.pause = 40; }
+    if (this.sees(p) || overlap(box(this), box(p))) { game.alert = 70; this.spotted = true; p.moving = false; sfx.alarm(); }
+  }
+}
+
+class Ally extends Actor {
+  constructor(look, cx, cy, info = {}) {
+    super(look, 'hero', cx, cy, Math.round((info.hp || 26) * (1 + game.chapter * 0.04)));
+    Object.assign(this, { info, weapon: WEAPONS[info.weapon || 'lanza'], speed: info.speed || 0.6, base: info.speed || 0.6, windup: 16, rest: info.rest || 80, dir: UP, down: 0, t: 0 });
+  }
+  get power() { return Math.round((this.weapon.dmg + game.chapter * 0.12) * (game.rally ? 1.6 : 1)); }
+  update() {
+    if (this.fixed || this.convoy) { if (this.inv > 0) this.inv--; return; }
+    if (this.hp <= 0) { this.moving = false; this.kb = 0; if (++this.down > 540 || !foes().length) { this.down = 0; this.hp = Math.ceil(this.max / 2); this.inv = 40; } return; }
+    this.speed = this.base * (game.rally ? 1.5 : 1);
+    if (!this.body()) return;
+    this.t++;
+    if (this.info.heal && this.t % 420 === 0 && foes().length) {
+      for (const a of game.actors) if (a.team === 'hero' && !a.fixed && a.hp > 0 && a.hp < a.max) { const n = Math.min(4, a.max - a.hp); a.hp += n; number(a.x, a.y, '+' + n, '#78e878'); }
+    }
+    const target = this.nearest('foe', 150), p = game.player;
+    if (target && target.kind !== 'dummy' && !target.spar && target.ai !== 'patrol' && dist(target, p) < 210) {
+      if (!this.info.bow) { this.melee(target); return; }
+      this.moving = false; this.dir = dirTo(this, target);
+      if (dist(this, target) < 40) { const away = OPP[this.dir]; this.moving = slide(this, away, this.speed); if (this.moving) this.walk++; }
+      if (this.cool === 0) { const dart = this.info.bow === 'dart'; this.shootAt(target, dart ? 2.2 : 2.6, this.info.bow, Math.round((dart ? 9 : 4) * (game.rally ? 1.6 : 1) + game.chapter * 0.1)); this.cool = dart ? 150 : 75; }
+      return;
+    }
+    this.wind = 0;
+    if (this.mate) this.follow(p); else { this.moving = false; if (dist(this, p) > 48) this.chase(p, 8); }
+  }
+  /* Fila india: cada compañero pisa las huellas de Lautaro */
+  follow(p) {
+    const spot = game.trail[Math.min(game.trail.length - 1, 14 * (this.place + 1))];
+    this.moving = false;
+    if (!spot) return;
+    if (dist(this, spot) > 190) { this.x = spot.x; this.y = spot.y; return; }
+    if (dist(this, spot) > 40 && this.chase(spot, -8) === false && this.moving) return;
+    const dx = spot.x - this.x, dy = spot.y - this.y, v = p.mount ? 2.2 : 1.4;
+    if (Math.abs(dx) + Math.abs(dy) < 2) { if (!p.moving) return; }
+    if (Math.abs(dx) > 0.5) this.x += Math.sign(dx) * Math.min(v, Math.abs(dx));
+    if (Math.abs(dy) > 0.5) this.y += Math.sign(dy) * Math.min(v, Math.abs(dy));
+    this.dir = Math.abs(dx) + Math.abs(dy) > 1 ? dirTo(this, spot) : spot.dir;
+    if (DX[this.dir]) this.face = this.dir;
+    this.moving = Math.abs(dx) + Math.abs(dy) > 0.5; this.walk++;
+  }
+}
+
+class Projectile {
+  constructor(x, y, vx, vy, kind, side, dmg) { Object.assign(this, { x, y, vx, vy, kind, side, dmg, life: 170, alive: true }); }
+  update() {
+    this.x += this.vx; this.y += this.vy;
+    const t = tileAt(this.x, this.y);
+    if (--this.life <= 0 || t === undefined || (SOLID.includes(t) && !'P#G~VFfNO'.includes(t))) { this.alive = false; if (t) puff(this.x - 8, this.y - 8, 'smoke'); return; }
+    const r = this.kind === 'ball' ? 4 : 2, area = { x: this.x - r, y: this.y - r, w: r * 2, h: r * 2 };
+    for (const o of game.actors) if (o.team !== this.side && o.hp > 0 && overlap(area, box(o))) {
+      o.hurt(aided(this, o, this.dmg), Math.abs(this.vx) > Math.abs(this.vy) ? (this.vx > 0 ? RIGHT : LEFT) : (this.vy > 0 ? DOWN : UP));
+      this.alive = false;
+      return;
+    }
+  }
+  draw() {
+    const x = Math.round(this.x), y = Math.round(this.y);
+    if (this.kind === 'ball') { rect(INK, x - 4, y - 3, 8, 6); rect(INK, x - 3, y - 4, 6, 8); rect('#586078', x - 3, y - 3, 6, 6); rect('#c0c8d8', x - 2, y - 3, 2, 2); return; }
+    if (this.kind === 'bullet') { rect(INK, x - 2, y - 2, 4, 4); rect('#f8e080', x - 1, y - 1, 2, 2); return; }
+    const d = Math.hypot(this.vx, this.vy), n = this.kind === 'dart' ? 10 : 7;
+    for (let i = 0; i < n; i++) rect(i < 2 ? '#f8f8f8' : i > n - 3 ? '#d82828' : WOOD[2], Math.round(x - this.vx / d * i), Math.round(y - this.vy / d * i), 2, 2);
+  }
+}
+
+/* ==================== Mapas ==================== */
+/* mk(ancho, alto, borde, piezas, adornos, cantidad): piezas = [tile, x, y, ancho, alto] */
+function mk(w, h, edge, parts, decor = '', n = 0) {
+  const m = Array.from({ length: h }, (_, y) => Array.from({ length: w }, (_, x) => x === 0 || y === 0 || x === w - 1 || y === h - 1 ? edge[(x * 7 + y * 5) % edge.length] : '.'));
+  for (const [t, x, y, pw = 'CR'.includes(t) ? 3 : t === 'N' ? 3 : t === 'O' ? 2 : 1, ph = 'CRON'.includes(t) ? 2 : 1] of parts) for (let j = y; j < y + ph; j++) for (let i = x; i < x + pw; i++) if (m[j] && i >= 0 && i < w) m[j][i] = t;
+  const r = seeded(w * 31 + h * 7 + n);
+  for (let tries = 0; n > 0 && tries < 4000; tries++) {
+    const x = 2 + Math.floor(r() * (w - 4)), y = 2 + Math.floor(r() * (h - 4));
+    let free = true;
+    for (let j = -1; j < 2; j++) for (let i = -1; i < 2; i++) if (m[y + j][x + i] !== '.') free = false;
+    if (free) { m[y][x] = decor[n % decor.length]; n--; }
+  }
+  return m.map(row => row.join(''));
+}
+function repaint() {
+  const wet = game.map.some(r => r.some(c => '~VuNm'.includes(c)));
+  game.layers = (wet ? [0, 1, 2] : [0]).map(t => paintMap(game.map, cur('ground') || 'grass', game.chapter * 3 + game.scene + 3, t));
+}
+/* Despeja los adornos sueltos que caen sobre personajes u objetos */
+function clearSpots() {
+  const c = chapter(), s = c.scenes[game.scene], spots = [s.start, ...(s.npcs || []).map(n => [n[2], n[3]]), ...(s.loot || []), ...(s.guests || []).map(g => [g[1], g[2]])];
+  if (s.horse) spots.push(s.horse);
+  c.steps.forEach((t, i) => {
+    let sc = 0;
+    for (let k = 0; k <= i; k++) if ('scene' in c.steps[k]) sc = c.steps[k].scene;
+    if (sc !== game.scene) return;
+    spots.push(...(t.items || []), ...(t.spots || []), ...(t.guests || []).map(g => [g[1], g[2]]), ...(t.list || []).flat().map(f => [f[1], f[2]]), ...(t.horses || []));
+    if (t.at) spots.push(t.at);
+  });
+  for (const [x, y] of spots) if (game.map[y] && 'ToAbB'.includes(game.map[y][x]) && x > 0 && y > 0 && x < game.map[0].length - 1 && y < game.map.length - 1) game.map[y][x] = '.';
+}
+
+/* ==================== Carga de capítulos y pasos ==================== */
+const makeNpc = ([id, look, x, y, lines, opt = {}]) => ({ id, look, x: x * T, y: y * T, hx: x * T, hy: y * T, dir: DOWN, lines, walk: 0, ...opt, flat: look === 'none', wanders: !!opt.w });
+const makeGuest = ([look, x, y]) => new Ally(look, x, y, { hp: 24 });
+const makePatrol = ([x, y, dir, min, max]) => new Enemy('guardia', x, y, { dir, range: [min * T, max * T], pause: 0 });
+function loadStep(ch, task, check = null) {
+  const c = STORY[ch];
+  if (ch !== game.chapter || task === 0) game.joined = [];
+  let scene = 0;
+  for (let k = 0; k <= task; k++) if ('scene' in c.steps[k]) scene = c.steps[k].scene;
+  Object.assign(game, {
+    state: 'PLAYING', chapter: ch, scene, task, actors: [], npcs: [], items: [], shots: [], fx: [], hazards: [], dialog: null, toast: null, trail: [], steed: null,
+    alert: 0, dying: 0, reason: '', scroll: 0, shake: 0, flash: 0, bolt: null, escaped: 0, broken: false, rally: 0, hornWait: 0, lazy: 0, pause: null
+  });
+  if (task === 0) {
+    save.lvl = Math.max(save.lvl, 1 + Math.floor(ch * 0.6)); save.started = true; save.at = ch; save.best = Math.max(save.best, ch);
+    store();
+  }
+  const s = c.scenes[scene], start = s.start;
+  game.map = s.map.map(r => [...r]);
+  clearSpots();
+  const p = game.player = new Player(cur('look') || 'hero', start[0], start[1]);
+  if (check) { p.x = check.x; p.y = check.y; }
+  if (cur('mounted')) { p.mount = true; p.dir = RIGHT; }
+  game.actors.push(p);
+  if (s.horse) game.steed = { x: s.horse[0] * T, y: s.horse[1] * T, face: LEFT };
+  for (const [x, y] of s.loot || []) game.items.push({ kind: 'pot', x: x * T, y: y * T });
+  for (const f of s.foes || []) game.actors.push(new Enemy(...f));
+  for (const g of cur('guests') || []) game.actors.push(makeGuest(g));
+  for (const q of cur('patrols') || []) game.actors.push(makePatrol(q));
+  if (s.banner) game.actors.push(Object.assign(new Ally('banner', ...s.banner, { hp: 60 }), { fixed: true, flag: true }));
+  spawnMates();
+  repaint();
+  moveCamera(true);
+  startTask();
+  if (!check && step().intro) say(step().intro, cur('horn') && step().type === 'waves' ? sfx.horn : null);
+}
+function startTask(advanced = false) {
+  const t = step(), p = game.player;
+  game.ts = { t: 0 };
+  game.check = { task: game.task, x: p.x, y: p.y };
+  const look = cur('look') || 'hero', weapon = cur('weapon');
+  p.look = look;
+  p.weapon = weapon ? WEAPONS[weapon] : null;
+  if (advanced) {
+    if ('guests' in t) { game.actors = game.actors.filter(a => a.team !== 'hero' || a === p || a.mate || a.flag); for (const g of t.guests) game.actors.push(makeGuest(g)); }
+    if ('patrols' in t) { game.actors = game.actors.filter(a => a.ai !== 'patrol'); for (const q of t.patrols) game.actors.push(makePatrol(q)); }
+    if ('solo' in t) spawnMates();
+  }
+  const old = game.npcs;
+  game.npcs = (chapter().scenes[game.scene].npcs || []).filter(n => !(n[5] && n[5].in) || n[5].in.includes(game.task)).map(n => old.find(o => o.id === n[0]) || makeNpc(n));
+  TASKS[t.type].start(t, game.ts);
+  toast(t.text);
+}
+function finishTask() {
+  const t = step();
+  if (t.type !== 'talk') gainXp(6);
+  const next = () => {
+    const c = chapter();
+    if (game.task + 1 < c.steps.length) {
+      const n = c.steps[game.task + 1];
+      if ('scene' in n) { transition(() => loadStep(game.chapter, game.task + 1)); return; }
+      game.task++; startTask(true);
+      if (n.intro) say(n.intro);
+      return;
+    }
+    game.shots = []; sfx.clear();
+    say(c.outro, () => transition(() => {
+      if (game.chapter < STORY.length - 1) openChapter(game.chapter + 1);
+      else { game.state = 'VICTORY'; game.frame = 0; save.done = true; store(); sfx.victory(); }
+    }));
+  };
+  if (t.wound) game.player.hp = Math.min(game.player.hp, 12);
+  if (t.after) say(t.after, next); else next();
+}
+function openChapter(ch) { game.state = 'CARD'; game.card = 0; game.chapter = ch; game.task = 0; game.scene = 0; }
+function fail(reason) { if (!game.dying) { game.reason = reason; game.dying = 50; } }
+function transition(action) { if (!game.fade) game.fade = { t: 0, action }; }
+/* Busca la casilla libre más cercana para que nadie aparezca dentro de un muro */
+function freeCell(x, y) {
+  for (let r = 0; r < 6; r++) for (let j = -r; j <= r; j++) for (let i = -r; i <= r; i++) {
+    const row = game.map[y + j];
+    if (Math.max(Math.abs(i), Math.abs(j)) === r && row && row[x + i] !== undefined && !SOLID.includes(row[x + i])) return [x + i, y + j];
+  }
+  return [x, y];
+}
+const spawnWave = list => list.forEach(([kind, x, y, opt]) => { const [cx, cy] = kind === 'canon' ? [x, y] : freeCell(x, y), e = new Enemy(kind, cx, cy, opt); game.actors.push(e); puff(e.x, e.y, 'smoke'); });
+/* Ajusta el tamaño de la oleada según la dificultad */
+function sizedWave(list) {
+  const plain = list.filter(f => f[0] === 'soldado');
+  if (D().extra < 0 && list.length > 2 && plain.length) return list.filter(f => f !== plain[plain.length - 1]);
+  if (D().extra > 0 && plain.length) return [...list, plain[0]];
+  return list;
+}
+
+const TASKS = {
+  talk: { start(t, s) { s.left = new Set(Object.keys(t.say)); }, update: (t, s) => s.left.size === 0 },
+  reach: {
+    start() { if (game.map.some(r => r.includes('G'))) { game.map = game.map.map(r => r.map(c => c === 'G' ? 'd' : c)); repaint(); } },
+    update(t) { const p = game.player; return Math.abs(p.x - t.at[0] * T) < 11 && Math.abs(p.y - t.at[1] * T) < 11; }
+  },
+  collect: {
+    start(t) { for (const [x, y] of t.items) game.items.push({ kind: t.kind || 'arms', x: x * T, y: y * T, goal: true }); },
+    update: () => !game.items.some(i => i.goal)
+  },
+  tame: {
+    start(t, s) { s.horses = t.horses.map(([x, y, coat]) => ({ x: x * T, y: y * T, coat, calm: 0, run: 0, dir: LEFT, face: LEFT, walk: 0, moving: false })); },
+    update(t, s) {
+      for (const h of s.horses) {
+        h.moving = false;
+        if (h.calm >= 3) continue;
+        if (h.run > 0) { h.run--; h.moving = true; if (!slide(h, h.dir, 1.3 / D().pace)) h.dir = Math.floor(Math.random() * 4); }
+        else if (Math.random() < 0.012) { h.dir = Math.floor(Math.random() * 4); h.run = 14; }
+        if (DX[h.dir]) h.face = h.dir;
+        if (h.moving) h.walk++;
+      }
+      return s.horses.every(h => h.calm >= 3);
+    }
+  },
+  escort: {
+    start(t, s) {
+      s.cart = Object.assign(new Ally('valdivia', t.from[0], t.from[1], { hp: 34 }), { convoy: true, mount: true, fixed: true, dir: RIGHT, face: RIGHT });
+      s.n = 0; game.actors.push(s.cart);
+    },
+    update(t, s) {
+      const c = s.cart, near = foes().some(f => dist(f, c) < 34);
+      c.moving = !near && dist(c, game.player) < 100;
+      if (c.moving) { c.x += 0.32; c.walk += 0.5; }
+      if (s.t++ % Math.round(210 * D().pace) === 60 && foes().length < 3) {
+        const [cx, cy] = cell(c), side = [[5, -4], [-4, 4], [5, 4], [-4, -4]][s.n++ % 4];
+        spawnWave([['puma', Math.max(1, Math.min(game.map[0].length - 2, cx + side[0])), cy + side[1]]]);
+      }
+      if (c.hp <= 0) fail('Los pumas alcanzaron la columna');
+      return c.x >= t.to * T;
+    }
+  },
+  ride: {
+    start(t, s) { game.scroll = 1; s.next = 40; },
+    update(t, s) {
+      const p = game.player;
+      s.t++; game.scroll += 2.2; p.walk += 0.8; p.moving = true; p.face = RIGHT;
+      s.done = s.t / (t.sec * 60);
+      if (s.t % 16 === 0) (t.water ? sfx.step : sfx.gallop)();
+      if (--s.next <= 0 && s.done < 0.95) {
+        s.next = Math.round((56 - s.done * 18) * Math.sqrt(D().pace));
+        const lane = Math.random() < 0.4 ? Math.round(p.y / T) : 1 + Math.floor(Math.random() * 7), k = t.kinds[Math.floor(Math.random() * t.kinds.length)];
+        game.hazards.push({ kind: k, x: 244, y: Math.max(1, Math.min(7, lane)) * T, v: k === 'jinete' ? 3.4 : 2.2 });
+      }
+      for (const h of game.hazards) { h.x -= h.v; if (overlap(box(h), box(p))) p.hurt(4, LEFT); }
+      game.hazards = game.hazards.filter(h => h.x > -24);
+      return s.done >= 1;
+    }
+  },
+  rhythm: {
+    start(t, s) {
+      let at = 110; s.notes = []; s.energy = 8; s.good = 0; s.mark = null; s.slack = Math.round(12 * D().time);
+      for (let i = 0; i < t.notes; i++) { s.notes.push({ at, dir: Math.floor(Math.random() * 4) }); at += Math.round((i < 10 ? 48 : i < 20 ? 38 : 30) * Math.sqrt(D().time)); }
+      s.end = at + 30;
+    },
+    update(t, s) {
+      s.t++;
+      const miss = () => { s.energy--; s.mark = { ok: false, t: 14 }; sfx.bad(); };
+      if (s.mark && --s.mark.t <= 0) s.mark = null;
+      for (let d = 0; d < 4; d++) if (hit('dir' + d)) {
+        const n = s.notes.find(o => !o.done && Math.abs(o.at - s.t) <= s.slack);
+        if (n && n.dir === d) { n.done = true; s.good++; s.energy = Math.min(8, s.energy + 0.25); s.mark = { ok: true, t: 14 }; sfx.ok(); }
+        else if (n) { n.done = true; miss(); }
+      }
+      for (const n of s.notes) if (!n.done && s.t > n.at + s.slack) { n.done = true; miss(); }
+      if (s.energy <= 0) fail('El tronco cayó antes del alba');
+      return s.t >= s.end && s.energy > 0;
+    }
+  },
+  flags: {
+    start(t, s) { s.n = 0; s.left = 0; s.full = Math.round(230 * D().time); },
+    update(t, s) {
+      const p = game.player;
+      if (s.at && Math.abs(p.x - s.at.x) < 10 && Math.abs(p.y - s.at.y) < 10) { s.n++; s.at = null; sfx.ok(); if (s.n < t.n) toast((t.word || 'Relevo') + ' ' + s.n + ' de ' + t.n); }
+      if (s.n >= t.n) return true;
+      if (s.at && --s.left <= 0) { s.at = null; sfx.bad(); toast('¡Tarde! Otra vez'); }
+      if (!s.at) {
+        const spots = [];
+        for (let y = 1; y < game.map.length - 1; y++) for (let x = 1; x < game.map[0].length - 1; x++) { const o = { x: x * T, y: y * T }; if (!solidAt(o.x + 8, o.y + 8) && dist(o, p) > 70 && dist(o, p) < 150 && !game.npcs.some(n => dist(n, o) < 14) && nextCell(p, o)) spots.push(o); }
+        if (spots.length) { s.at = spots[Math.floor(Math.random() * spots.length)]; s.left = s.full; }
+      }
+      return false;
+    }
+  },
+  waves: {
+    start(t, s) { s.n = 0; spawnWave(sizedWave(t.list[0])); },
+    update(t, s) {
+      if (t.maxEscape && game.escaped > t.maxEscape) fail('Demasiados enemigos escaparon');
+      if (chapter().scenes[game.scene].banner && !game.actors.some(a => a.flag && a.hp > 0)) fail('Cayó el estandarte');
+      if (foes().length || ++s.t < 40) return false;
+      s.t = 0;
+      if (++s.n >= t.list.length) return true;
+      spawnWave(sizedWave(t.list[s.n]));
+      toast('Oleada ' + (s.n + 1) + ' de ' + t.list.length);
+      return false;
+    }
+  },
+  survive: {
+    start(t, s) { s.n = 0; },
+    update(t, s) {
+      s.t++; s.done = s.t / (t.sec * 60);
+      if (s.t % Math.round(150 * D().pace) === 60 && foes().length < 4) spawnWave([['soldado', ...t.spots[s.n++ % t.spots.length]]]);
+      if (s.t % 110 === 100) { const p = game.player, aim = p.still > 90 ? 0.4 : 1; game.bolt = { x: Math.max(20, Math.min(mapW() - 20, p.x + 8 + (Math.random() - 0.5) * 40 * aim)), y: Math.max(24, Math.min(mapH() - 20, p.y + 8 + (Math.random() - 0.5) * 30 * aim)), t: Math.round(55 * D().time) }; }
+      const b = game.bolt;
+      if (b && --b.t <= 0) {
+        game.flash = 16; game.shake = 8; sfx.thunder(); game.bolt = null;
+        game.fx.push({ x: b.x, y: b.y, t: 12, kind: 'bolt' });
+        for (const a of game.actors) if (Math.hypot(a.x + 8 - b.x, a.y + 8 - b.y) < 18) a.hurt(a === game.player ? 8 : 5, dirTo(b, { x: a.x + 8, y: a.y + 8 }));
+      }
+      if (s.done < 1) return false;
+      for (const f of foes()) { puff(f.x, f.y, 'smoke'); f.hp = 0; f.gone = true; }
+      return true;
+    }
+  }
+};
+
+/* ==================== Diálogo e interacción ==================== */
+/* Un diálogo mezcla frases con acciones: {ask, opts}, {join}, {give}, {heal} */
+function paginate(items) {
+  const pages = [];
+  for (const p of items) {
+    if (typeof p !== 'string') {
+      if (p.join) pages.push({ who: '', lines: ['¡' + MATES[p.join].name + ' se une a tu grupo!', MATES[p.join].skill], act: () => join(p.join) });
+      else if (p.give) pages.push({ who: '', lines: ['Recibes muday x' + p.give + '. Úsalo desde el menú (M).'], act: () => { save.muday += p.give; sfx.item(); } });
+      else if (p.heal) pages.push({ who: '', lines: ['Te sientes con fuerzas renovadas.'], act: () => { game.player.hp = game.player.max; sfx.item(); } });
+      else pages.push({ who: 'Lautaro', lines: wrap(p.ask, 36), opts: p.opts, key: p.key });
+      continue;
+    }
+    const m = p.match(/^([A-ZÁÉÍÓÚÑ][\p{L} ]{1,18}): (.*)$/u), lines = wrap(m ? m[2] : p, 36);
+    for (let i = 0; i < lines.length; i += 3) pages.push({ who: m ? m[1] : '', lines: lines.slice(i, i + 3) });
+  }
+  return pages;
+}
+function wrap(str, max) {
+  const lines = [''];
+  for (const word of str.split(' ')) {
+    const joined = (lines[lines.length - 1] + ' ' + word).trim();
+    if (joined.length > max) lines.push(word); else lines[lines.length - 1] = joined;
+  }
+  return lines;
+}
+function say(items, after = null) { game.dialog = { pages: paginate(items), page: 0, shown: 0, pick: 0, after }; game.state = 'DIALOG'; openPage(); }
+function openPage() { const p = game.dialog.pages[game.dialog.page]; game.dialog.shown = 0; if (p.act) { p.act(); p.act = null; } }
+function updateDialog() {
+  const d = game.dialog, page = d.pages[d.page], total = page.lines.join('').length;
+  if (d.shown < total) { d.shown++; if (d.shown % 4 === 0) sfx.talk(); }
+  if (page.opts && d.shown >= total) {
+    const n = page.opts.length;
+    if (hit('dir0')) { d.pick = (d.pick + 1) % n; sfx.talk(); }
+    if (hit('dir1')) { d.pick = (d.pick + n - 1) % n; sfx.talk(); }
+  }
+  if (!hit('ok') && !hit('attack')) return;
+  if (d.shown < total) { d.shown = total; return; }
+  if (page.opts) {
+    const [, lines, value] = page.opts[d.pick];
+    if (page.key) { save[page.key] = value; store(); }
+    d.pages.splice(d.page + 1, 0, ...paginate(lines)); d.pick = 0; sfx.ok();
+  }
+  if (++d.page < d.pages.length) { openPage(); return; }
+  game.dialog = null; game.state = 'PLAYING';
+  if (d.after) d.after();
+}
+const reachable = t => overlap(frontBox(game.player, 10, 14), box(t));
+const calm = () => !foes().some(f => f.ai !== 'patrol' && f.kind !== 'dummy');
+function interactTarget() {
+  const h = (game.ts.horses || []).find(o => o.calm < 3 && (reachable(o) || overlap(box(game.player), box(o))));
+  if (h) return h;
+  const p = game.player, left = step().type === 'talk' ? game.ts.left : null, near = game.npcs.filter(n => reachable(n) || (n.flat && dist(n, p) < 18));
+  return near.find(n => left && left.has(n.id)) || near[0]
+    || (calm() && !p.mount ? game.actors.find(a => a.mate && a.hp > 0 && reachable(a)) : null)
+    || (game.steed && !p.mount && (reachable(game.steed) || dist(game.steed, p) < 14) ? game.steed : null) || null;
+}
+function interact() {
+  const o = interactTarget(), p = game.player;
+  if (!o) {
+    if (!p.mount || game.scroll || cur('mounted')) return false;
+    p.mount = false; game.steed = { x: p.x, y: p.y, face: p.face }; sfx.gallop();
+    return true;
+  }
+  if (o === game.steed) { p.mount = true; p.x = o.x; p.y = o.y; game.steed = null; sfx.gallop(); return true; }
+  if ('calm' in o) {
+    o.calm++;
+    if (o.calm >= 3) { o.run = 0; sfx.item(); } else { sfx.gallop(); o.dir = OPP[dirTo(o, p)]; o.run = 22; }
+    return true;
+  }
+  if (o.mate) {
+    const m = MATES[o.mate];
+    o.dir = dirTo(o, p); o.said = ((o.said ?? game.chapter - 1) + 1) % m.talk.length;
+    if (m.dog) { sfx.bark(); say([m.talk[o.said]]); } else say([m.name + ': ' + m.talk[o.said]]);
+    return true;
+  }
+  const t = step(), s = game.ts;
+  o.dir = dirTo(o, p);
+  if (t.type === 'talk' && s.left.has(o.id)) say(t.say[o.id], () => { s.left.delete(o.id); gainXp(3); });
+  else if (o.lines) { say(o.once && o.told ? o.once : o.lines); o.told = true; }
+  else if (!o.flat) say(['Mari mari, peñi.']);
+  else return false;
+  return true;
+}
+function drinkMuday() {
+  const p = game.player;
+  if (save.muday <= 0 || p.hp >= p.max) { sfx.bad(); return; }
+  save.muday--; const n = Math.min(p.max - p.hp, Math.ceil(p.max * 0.5)); p.hp += n; number(p.x, p.y, '+' + n, '#78e878'); sfx.item();
+}
+
+/* ==================== Actualización ==================== */
+function moveCamera(snap = false) {
+  const p = game.player, x = Math.max(0, Math.min(mapW() - W, p.x + 8 - W / 2)), y = Math.max(0, Math.min(mapH() - PLAY_H, p.y + 8 - PLAY_H / 2)), k = snap ? 1 : 0.14;
+  if (game.scroll) { game.cam.x = 0; game.cam.y = 0; return; }
+  game.cam.x += (x - game.cam.x) * k; game.cam.y += (y - game.cam.y) * k;
+}
+function updateNpcs() {
+  for (const n of game.npcs) {
+    if (!n.w) continue;
+    n.moving = false;
+    if (n.steps > 0) { n.steps--; const nx = n.x + DX[n.dir] * 0.5, ny = n.y + DY[n.dir] * 0.5; if (!blocked(n, nx, ny) && Math.abs(nx - n.hx) <= n.w * T && Math.abs(ny - n.hy) <= n.w * T) { n.x = nx; n.y = ny; n.moving = true; n.walk++; } else n.steps = 0; }
+    else if (Math.random() < 0.01 && dist(n, game.player) > 30) { n.dir = Math.floor(Math.random() * 4); n.steps = 32; }
+  }
+}
+function updatePlaying() {
+  const p = game.player;
+  if (hit('restart')) { transition(() => loadStep(game.chapter, 0)); return; }
+  if (game.alert > 0) { if (--game.alert === 0) transition(() => loadStep(game.chapter, game.check.task, game.check)); return; }
+  if (game.toast && --game.toast.t <= 0) game.toast = null;
+  game.lazy++;
+  if (game.rally > 0) game.rally--;
+  if (game.hornWait > 0) game.hornWait--;
+  if (game.dying > 0) { if (--game.dying === 0) transition(() => { game.state = 'GAMEOVER'; sfx.lose(); }); return; }
+  if (step().type !== 'rhythm') p.update();
+  if (game.state !== 'PLAYING') return;
+  updateNpcs();
+  for (const a of game.actors) {
+    if (a !== p && !game.alert) a.update();
+    if (game.state !== 'PLAYING') return;
+  }
+  for (const s of game.shots) s.update();
+  if (game.state !== 'PLAYING') return;
+  game.shots = game.shots.filter(s => s.alive);
+  for (const f of game.fx) f.t--;
+  game.fx = game.fx.filter(f => f.t > 0);
+  for (const a of game.actors) if (a.team === 'foe' && a.hp <= 0 && !a.kb) {
+    a.dead = true;
+    if (a.gone) continue;
+    puff(a.x, a.y, 'smoke'); gainXp(a.xp);
+    if (!a.fixed && !a.boss && Math.random() < 0.4 && !solidAt(a.x + 8, a.y + 8)) game.items.push({ kind: 'berry', x: a.x, y: a.y });
+  }
+  game.actors = game.actors.filter(a => !a.dead);
+  for (const i of game.items) if (overlap(box(p), box(i))) {
+    i.taken = true; sfx.item();
+    if (i.goal) { const left = game.items.filter(o => o.goal && !o.taken).length; if (left) toast('Faltan ' + left); }
+    if (i.kind === 'berry') { const n = Math.min(6, p.max - p.hp); p.hp += n; if (n) number(p.x, p.y, '+' + n, '#78e878'); }
+    if (i.kind === 'pot' && !i.goal) { save.muday++; toast('Encontraste muday (menú M)'); }
+    if (i.kind === 'mazaItem') { p.weapon = WEAPONS.maza; toast('¡Maza! Golpea fuerte, pero lento'); }
+  }
+  game.items = game.items.filter(i => !i.taken);
+  moveCamera();
+  if (p.hp <= 0) { fail(cur('look') === 'caupolican' ? 'Caupolicán ha caído' : 'Lautaro ha caído'); return; }
+  if (TASKS[step().type].update(step(), game.ts) && !game.dying && !game.alert) finishTask();
+}
+
+/* ==================== La historia: 20 capítulos ====================
+   Mapa: . suelo  d tierra  T árbol  A araucaria  o roca  ~ agua  u vado  m pantano  = puente  # muro  P empalizada  G portón
+         C casa(3x2)  R ruka(3x2)  O fuente(2x2)  N barco(3x2)  h heno  b matorral  B barril  Y rewe  w trigo  M cerro  V mar  F fogata  f incendio  X ruina
+   npcs: [id, aspecto, x, y, frases, {in: pasos en que aparece, w: radio de paseo}]
+   patrols: [x, y, dirección, mín, máx]   guests: [aspecto, x, y] */
+const BLOCKS = ['El Conquistador y su paje', 'La insurrección', 'El toqui joven', 'La campaña final'];
+const santiago = () => mk(28, 18, '#', [['C', 2, 2], ['C', 7, 2], ['C', 12, 2], ['C', 18, 2], ['C', 23, 2], ['O', 13, 8], ['T', 10, 7], ['T', 17, 7], ['T', 10, 10], ['T', 17, 10], ['C', 2, 13], ['C', 7, 13], ['C', 18, 13], ['C', 23, 13], ['h', 2, 8], ['h', 3, 8], ['B', 5, 7], ['h', 2, 10], ['B', 22, 8], ['B', 23, 8], ['T', 25, 10], ['G', 13, 17]]);
+const STORY = [];
+
+/* ---------- I. El Conquistador y su paje ---------- */
+STORY.push(
+  {
+    name: 'ANDALIÉN', title: 'Noche en Andalién', when: 'Río Andalién, 1550', icon: 'spr:curinancu', look: 'paje', zone: 'town',
+    memo: 'Una aldea junto al río, un amigo y un padre que mira lejos.',
+    scenes: [
+      {
+        ground: 'grass', start: [11, 10], loot: [[21, 12]],
+        map: mk(24, 16, 'TTAT', [['R', 4, 3], ['R', 10, 2], ['R', 17, 4], ['F', 11, 7], ['Y', 14, 7], ['~', 1, 13, 7, 2], ['w', 16, 9, 4, 2]], 'bTo', 9),
+        npcs: [
+          ['nancu', 'nino', 7, 9, ['Ñancu: Los piñones están cerca de los árboles grandes. ¡Te gano!']],
+          ['machi', 'machi', 15, 6, ['Anciana: El humo se fue hacia el sur. No me gusta cuando el humo se apura.']],
+          ['padre', 'curinancu', 12, 5, ['Curiñancu: Anda con tu amigo, hijo. Los jefes tenemos que conversar.']],
+          ['mujer', 'mujer', 18, 7, ['Mujer: El trigo viene bueno este año, si nos dejan cosecharlo.'], { w: 1 }],
+          ['pescador', 'aldeano', 4, 11, ['Pescador: Vi hombres de metal al otro lado del río. Venían con animales enormes.']]]
+      },
+      {
+        ground: 'grass', dark: 'night', zone: 'night', start: [2, 13],
+        map: mk(24, 16, 'TTAT', [['R', 4, 3], ['R', 10, 2], ['f', 18, 5], ['f', 5, 6], ['f', 13, 10], ['X', 17, 10], ['d', 2, 8, 20, 1], ['d', 9, 4, 1, 10], ['d', 15, 3, 1, 11], ['T', 12, 12], ['T', 6, 11], ['o', 7, 11], ['T', 12, 6], ['b', 18, 12], ['T', 19, 12]]),
+        patrols: [[5, 8, RIGHT, 2, 12], [15, 4, DOWN, 3, 12], [20, 8, LEFT, 16, 21]],
+        npcs: [['padre', 'curinancu', 21, 3]]
+      }],
+    steps: [
+      {
+        type: 'talk', text: 'Habla con tu gente',
+        intro: ['Mucho antes de ser toqui, Lautaro fue un muchacho de una aldea a orillas del río Andalién.', 'Muévete con las flechas y acércate a las personas. Con X conversas.'],
+        say: {
+          nancu: ['Ñancu: ¡Lautaro! Mi mamá quiere piñones para la noche.', { ask: '¿Qué le respondes?', opts: [['¡Vamos!', ['Ñancu: ¡Sabía que dirías eso!']], ['¿Y si vienen?', ['Ñancu: Si vienen los hombres de metal, corremos. Nadie corre como nosotros.']]] }],
+          padre: ['Curiñancu: Hijo, los extranjeros cruzaron el gran río. Traen animales que parecen parte de su cuerpo.', 'Lautaro: ¿Son dioses, padre?', 'Curiñancu: No lo sé. Por eso hay que mirar bien antes de temer.'],
+          machi: ['Anciana: Tú, el de los ojos quietos. Las aves dicen tu nombre y no entiendo por qué.']
+        }
+      },
+      { type: 'collect', kind: 'basket', text: 'Junta 5 canastos de piñones', items: [[2, 7], [20, 2], [15, 2], [21, 10], [9, 13]], after: ['Ñancu: ¡Llegamos a tiempo! Mira, ya se hace de noche.', 'Un trueno sin nubes sacude la aldea. No es un trueno. Son arcabuces.'] },
+      {
+        type: 'talk', scene: 1, text: 'Llega hasta tu padre sin ser visto',
+        intro: ['Los hombres de Valdivia cayeron sobre el campamento. Todo arde.', 'Cruza cuando los guardias miren hacia otro lado. La luz amarilla es lo que alcanzan a ver.'],
+        say: { padre: ['Curiñancu: ¡Hijo! Quédate a mi lado y no bajes la mirada.', 'Valdivia: ¿Quién es este joven? No tiembla. Vendrá conmigo y aprenderá a servir a mi rey.', 'Curiñancu: Llévatelo, extranjero. Volverá solo, cuando sea la hora de guiarnos.', 'Valdivia: ¿Cómo te llamas, muchacho?', 'Lautaro: Lautaro.'] }
+      }],
+    outro: ['Esa noche Lautaro dejó su aldea caminando junto al caballo del Conquistador.', 'No lloró. Iba contando los soldados.']
+  },
+  {
+    name: 'CABALLERIZAS', title: 'Las caballerizas de Penco', when: 'Fuerte de Penco, 1551', icon: 'horse:overo', look: 'paje', zone: 'town',
+    memo: 'El caballo y el jinete no son un solo ser. Son dos, y los dos se cansan.',
+    scenes: [{
+      ground: 'dirt', start: [12, 13], loot: [[24, 2]],
+      map: mk(26, 16, 'P', [['C', 11, 2], ['C', 20, 4], ['h', 2, 2, 5, 1], ['P', 1, 7, 4, 1], ['P', 7, 7, 3, 1], ['B', 16, 3], ['B', 17, 3], ['h', 2, 13, 2, 1], ['B', 24, 13], ['P', 19, 10, 3, 1]]),
+      npcs: [
+        ['mozo', 'mozo', 10, 5, ['Mozo: ¡Con calma, que muerden!']],
+        ['marcos', 'marcos', 15, 9, ['Marcos Veas: Cuando quieras aprender otra palabra en castellano, me buscas.'], { w: 1 }],
+        ['artillero', 'arcabucero', 22, 9, ['Artillero: Si ves humo en la mecha, hazte a un lado.']],
+        ['canon', 'cannon', 20, 9, ['Un cañón de bronce. Está frío. Apunta siempre al mismo lugar.']],
+        ['soldado', 'soldado', 18, 13, ['Soldado: Esta armadura pesa más que mis pecados.']],
+        ['fraile', 'fraile', 8, 11, ['Fraile: Todos somos hijos de Dios, muchacho. Ojalá aquí lo recordaran.'], { w: 1 }],
+        ['valdivia', 'valdivia', 14, 5, ['Valdivia: Sigue así. En la corte me envidiarían un paje como tú.']]]
+    }],
+    steps: [
+      { type: 'talk', text: 'Habla con el mozo de cuadra', intro: ['Lautaro trabaja en las caballerizas de Pedro de Valdivia. Habla poco y mira mucho.'], say: { mozo: ['Mozo: Tú eres el paje nuevo. Tres caballos se soltaron y a mí no me hacen caso.', 'Mozo: Acércate y cálmalos con X. Se asustan: a cada uno hay que insistirle tres veces.'] } },
+      { type: 'tame', text: 'Calma los 3 caballos con X', horses: [[4, 10, 'cafe'], [18, 6, 'overo'], [7, 4, 'negro']], after: ['El caballo overo apoya la cabeza en el hombro de Lautaro. Está empapado de sudor.', 'Lautaro: Te cansas igual que yo. Entonces no eres un demonio.'] },
+      {
+        type: 'talk', text: 'Aprende de 3 personas cómo pelean',
+        say: {
+          marcos: ['Marcos Veas: Soy el capitán Marcos Veas. No pongas esa cara, no muerdo.', { ask: '¿Qué le preguntas?', opts: [['¿Por qué vinieron?', ['Marcos Veas: Unos por oro, otros por fama. Yo ya no me acuerdo, amigo.']], ['¿Cómo se pelea?', ['Marcos Veas: En línea y sin miedo. Si la línea se rompe, cada uno está solo.']]] }, 'Marcos Veas: Me caes bien. Aquí tienes un amigo.'],
+          artillero: ['Artillero: Un cañón es lento. Entre tiro y tiro alcanzas a rezar un Padrenuestro.', 'Lautaro cuenta en silencio cuánto dura un Padrenuestro.'],
+          soldado: ['Soldado: ¿Correr con esto puesto? En el barro me hundo hasta la rodilla.', 'Lautaro mira el barro. Después mira los pantanos, más allá del fuerte.']
+        }
+      },
+      { type: 'talk', text: 'Preséntate ante Valdivia', say: { valdivia: ['Valdivia: Me dicen que calmaste a mis caballos. Tienes un don.', 'Valdivia: Mañana volvemos a Santiago. Vendrás conmigo. Verás una ciudad de verdad.', 'Lautaro: Sí, señor.'] } }],
+    outro: ['Los caballos se cansan. El cañón es lento. La armadura se hunde.', 'Lautaro guardó las tres cosas como quien guarda semillas.']
+  },
+  {
+    name: 'CAMINO AL NORTE', title: 'Camino al norte', when: 'Fines del invierno de 1552', icon: 'spr:puma', look: 'paje', weapon: 'vara', zone: 'field',
+    memo: 'La primera vez que Lautaro deja su tierra. La Cruz del Sur queda atrás.',
+    scenes: [{
+      ground: 'grass', start: [4, 7], loot: [[22, 1], [36, 9]],
+      map: mk(46, 11, 'TTA', [['d', 0, 5, 46, 1], ['~', 14, 1, 2, 9], ['=', 14, 5, 2, 1], ['~', 32, 1, 2, 9], ['=', 32, 5, 2, 1], ['R', 21, 7]], 'Tob', 26),
+      npcs: [
+        ['alderete', 'capitan', 3, 3, ['Alderete: ¡No te separes de la columna!'], { in: [0] }],
+        ['anciana', 'machi', 25, 8, ['Anciana: Hijo, tienes la cara de Curiñancu. Sigue. No digas nada. Sigue.']]]
+    }],
+    steps: [
+      { type: 'talk', text: 'Habla con el capitán Alderete', intro: ['Valdivia parte a Santiago antes de la primavera. El viaje dura semanas.'], say: { alderete: ['Alderete: Paje, los pumas siguen a la columna. Toma esta vara y no te alejes del Gobernador.', 'Pulsa Z para golpear con la vara.'] } },
+      { type: 'escort', text: 'Cuida la marcha de Valdivia', from: [1, 5], to: 43 }],
+    outro: ['Valdivia: Detrás de esos cerros está Santiago. ¿Qué miras tanto hacia el sur?', 'Lautaro: Las montañas, señor.', 'No miraba las montañas. Estaba aprendiendo el camino de vuelta.']
+  },
+  {
+    name: 'SANTIAGO', title: 'La casa del Gobernador', when: 'Santiago, primavera de 1552', icon: 'spr:guacolda', look: 'paje', zone: 'town',
+    memo: 'Dos calles, una plaza y una puerta al sur. La capital cabe en la memoria.',
+    scenes: [{
+      ground: 'stone', start: [5, 9], loot: [[26, 16]], map: santiago(),
+      npcs: [
+        ['valdivia', 'valdivia', 13, 5, ['Valdivia: Esta casa ya parece una corte.']],
+        ['dama', 'dama', 19, 6, ['Dama: Dicen que el sur es tan verde que duele mirarlo.'], { w: 1 }],
+        ['fraile', 'fraile', 8, 6, ['Fraile: Ve con Dios, hijo.'], { w: 1 }],
+        ['marcos', 'marcos', 16, 12, ['Marcos Veas: El que conoce una ciudad por la noche la conoce de verdad.']],
+        ['capitan', 'capitan', 15, 5, ['Capitán: ¡Págueme, Gobernador!'], { in: [2, 3] }],
+        ['caballo', 'horse', 4, 9, ['El overo resopla y te empuja con el hocico.']],
+        ['guacolda', 'guacolda', 3, 11, ['Guacolda: Disimula. Nos miran.'], { in: [3] }],
+        ['nino', 'nino', 21, 11, ['Niño: Mi papá trabaja en las minas. Hace mucho que no vuelve.'], { w: 1 }]]
+    }],
+    steps: [
+      { type: 'talk', text: 'Preséntate ante Valdivia', intro: ['Santiago del Nuevo Extremo. Casas de adobe, una plaza y mucho ruido de campanas.'], say: { valdivia: ['Valdivia: ¡El sur está ganado, señores! Paje, esta noche hay banquete. Avisa a mis invitados.'] } },
+      {
+        type: 'talk', text: 'Avisa a los tres invitados',
+        say: {
+          dama: ['Dama: ¿Un banquete? Iré, si el Gobernador no vuelve a contar la batalla de Pavía.', 'Dama: Por la puerta del sur entra el trigo. Sin ese trigo aquí no se come.'],
+          fraile: ['Fraile: Iré a bendecir la mesa. Alguien tiene que hablar por los que trabajan en las minas.', 'Lautaro: ¿Y lo escuchan, padre?', 'Fraile: Casi nunca.'],
+          marcos: ['Marcos Veas: ¡Amigo! Esta ciudad se sostiene con treinta arcabuces y mucha suerte. No le digas a nadie.', { ask: 'Marcos se ríe. ¿Y tú?', opts: [['Reír con él', ['Marcos Veas: Así me gusta. Un día tú y yo vamos a comer pan en paz.']], ['Guardar silencio', ['Marcos Veas: A veces me pregunto qué piensas cuando te callas. Un día comeremos pan en paz y me lo cuentas.']]] }]
+        }
+      },
+      { type: 'talk', dark: 'dusk', zone: 'night', text: 'Atiende la mesa del Gobernador', intro: ['Esa noche corren el vino y los dados.'], say: { valdivia: ['Capitán: Gana la casa. Me debe trescientos pesos, Gobernador.', 'Valdivia: No tengo oro aquí. Le apuesto un cacique.', 'Los dados ruedan. Valdivia pierde.', 'Valdivia: ¡No le debo nada! ¡Los dados estaban cargados!', 'Lautaro sostiene la jarra. Acaba de ver a su señor apostar a un hombre, perderlo y mentir.'] } },
+      {
+        type: 'talk', dark: 'night', text: 'Alguien te llama en la caballeriza',
+        say: { guacolda: ['Guacolda: Lautaro, no te asustes.', 'Lautaro: ¿Cómo sabes mi nombre? Aquí todos me dicen paje.', 'Guacolda: Soy Guacolda. Sirvo en la casa de Villagra. Hay un hombre escondido en el jardín.', 'Guacolda: Trae un mensaje de Cayumanque, de tu tierra. Solo hablará contigo.', { ask: '¿Qué le dices?', opts: [['Iré esta noche', ['Guacolda: Cuídate de la ronda. A los nuestros nos prohíben andar de noche.']], ['¿Por qué me ayudas?', ['Guacolda: Porque hace años que nadie me hablaba en nuestra lengua.']]] }] }
+      }],
+    outro: ['La mano de Guacolda estaba tibia. Lautaro se quedó mirando la puerta mucho después de que ella se fue.']
+  },
+  {
+    name: 'LA SAETA', title: 'La saeta ensangrentada', when: 'Santiago, esa misma noche', icon: 'tile:arrow', look: 'paje', zone: 'night', dark: 'night',
+    memo: 'Una flecha roja cruzó ríos y montañas para llegar a tu mano.',
+    scenes: [{
+      ground: 'stone', start: [5, 9], loot: [[2, 16]], map: santiago(),
+      npcs: [['mensajero', 'cayumanque', 26, 5, null, { in: [0] }], ['naranjo', 'none', 9, 11, null, { in: [1] }]]
+    }],
+    steps: [
+      {
+        type: 'talk', text: 'Llega al jardín de Villagra, al este', wound: true, patrols: [[8, 5, RIGHT, 2, 21], [6, 11, RIGHT, 2, 22], [16, 5, DOWN, 5, 15], [23, 6, DOWN, 5, 7]],
+        intro: ['Toque de queda. Si la ronda te descubre, se acabó.', 'Las casas y los árboles tapan la vista de los guardias. Espera y cruza.'],
+        say: { mensajero: ['Mensajero: ¿Lautaro, hijo de Curiñancu?', 'El hombre pone algo en tu mano y desaparece sin decir más.', 'Es una flecha manchada de sangre. En tu tierra quiere decir una sola cosa: guerra.', 'Guardia: ¡Alto ahí! ¡Un indio en la calle!', 'Un golpe de espada te abre el hombro. El guardia te da por muerto y sigue su ronda.'] }
+      },
+      { type: 'talk', text: 'Vuelve al jardín de los naranjos', patrols: [[20, 5, LEFT, 12, 22], [14, 11, RIGHT, 13, 22]], say: { naranjo: ['Caes junto a los naranjos. Una mano pequeña te aprieta la herida.', 'Guacolda: No hables. Ya pasó. Ya pasó.', 'Lautaro: Me llaman, Guacolda. Tengo que volver.', 'Guacolda: Entonces vuelve. Pero no me olvides aquí.', { ask: 'Guacolda espera.', opts: [['Volveré por ti', ['Lautaro: Volveré por ti. Y no vendré solo.']], ['Te llevaré al sur', ['Lautaro: Vas a ver de nuevo la selva. Te lo prometo.']]] }] } }],
+    outro: ['Desde esa noche Lautaro llevó la flecha escondida bajo el poncho.', 'Y esperó. El que espera también está peleando.']
+  }
+);
+
+/* ---------- II. La insurrección ---------- */
+STORY.push(
+  {
+    name: 'EL CONSEJO', title: 'El consejo de Colocolo', when: 'Arauco, 1553', icon: 'spr:colocolo', look: 'caupolican', zone: 'camp',
+    memo: 'Muy al sur, los caciques buscan un solo jefe. Tú eres Caupolicán.',
+    scenes: [{
+      ground: 'grass', start: [11, 11], loot: [[2, 2]],
+      map: mk(24, 14, 'TAT', [['R', 10, 1], ['F', 11, 6], ['Y', 14, 3], ['R', 3, 8], ['R', 18, 9], ['o', 7, 4]], 'bT', 6),
+      npcs: [
+        ['colocolo', 'colocolo', 11, 4, ['Colocolo: La paciencia también es un arma.']],
+        ['lincoyan', 'chillican', 7, 7, ['Lincoyán: Un día y una noche. Supera eso.']],
+        ['puren', 'leucoton', 16, 6, ['Purén: Me duelen hasta los dientes.']],
+        ['tucapel', 'tucapel', 14, 9, ['Tucapel: Menos palabras y más mazas.']],
+        ['cayumanque', 'cayumanque', 7, 10, ['Cayumanque: Mi flecha ya va camino a Santiago.']]]
+    }],
+    steps: [
+      { type: 'talk', text: 'Preséntate ante Colocolo', intro: ['Mientras Lautaro espera en Santiago, los caciques se reúnen en un claro del sur.', 'Ahora eres Caupolicán. Has caminado días enteros para llegar.'], say: { colocolo: ['Colocolo: Caupolicán, por fin. Todos quieren mandar y ninguno quiere obedecer.', 'Colocolo: Propuse una prueba: será toqui quien más tiempo cargue un tronco. En verdad, te estaba esperando.'] } },
+      {
+        type: 'talk', text: 'Habla con los otros caciques',
+        say: {
+          lincoyan: ['Lincoyán: Lo cargué un día, una noche y medio día más. Y bailando.', 'Caupolicán: Entonces tendré que bailar más.'],
+          puren: ['Purén: Al principio no pesa. Después pesa el tronco. Al final pesa uno mismo.', 'Caupolicán: Gracias por el consejo.'],
+          tucapel: ['Tucapel: Yo aguanté catorce horas. Me aburrí, no me cansé. Que quede claro.', { ask: 'Tucapel te mira fijo.', opts: [['Te creo', ['Tucapel: Más te vale.']], ['¿Te aburriste?', ['Tucapel: ¡Y ahora me estoy aburriendo de ti!']]] }],
+          cayumanque: ['Cayumanque: En la casa de Valdivia vive un hijo de Curiñancu. Sabe todo lo que ellos saben.', 'Cayumanque: Si gana el que piensa, y no solo el que empuja, ese muchacho vendrá con nosotros.']
+        }
+      },
+      { type: 'talk', dark: 'dusk', text: 'Dile a Colocolo que estás listo', say: { colocolo: ['Colocolo: ¿Listo?', 'Caupolicán: Me falta un ojo, no los hombros.', 'Sigue el ritmo y pulsa la flecha indicada cuando entre en el cuadro.'] } },
+      { type: 'rhythm', text: '', notes: 30 }],
+    outro: ['El sol salió dos veces y el tronco seguía en alto.', 'Colocolo: ¡Sobre esos hombros descansa Arauco! Caupolicán es nuestro toqui.']
+  },
+  {
+    name: 'LOS LEÑADORES', title: 'Los leñadores de Arauco', when: 'Fuerte de Arauco, 1553', icon: 'tile:wood', look: 'caupolican', zone: 'field',
+    memo: 'Ochenta hombres cargados de leña. Debajo de la leña, las mazas.',
+    scenes: [{
+      ground: 'grass', start: [13, 15], loot: [[24, 15]],
+      map: mk(28, 18, 'TTA', [['P', 5, 1, 18, 1], ['P', 5, 8, 18, 1], ['P', 5, 1, 1, 8], ['P', 22, 1, 1, 8], ['d', 6, 2, 16, 6], ['C', 7, 2], ['C', 18, 2], ['B', 12, 2], ['B', 13, 2], ['F', 14, 5], ['G', 13, 8], ['d', 13, 9, 1, 6]], 'Tbo', 12),
+      npcs: [
+        ['l1', 'guerrero', 10, 12, ['Leñador: Pesa más la espera que la leña.'], { in: [0, 1] }],
+        ['l2', 'guerrero', 17, 12, ['Leñador: Cara de cansado. Ya la tengo.'], { in: [0, 1] }],
+        ['l3', 'aldeano', 7, 14, ['Leñador: Mi abuelo decía: el que golpea primero, conversa después.'], { in: [0, 1] }],
+        ['guardia', 'soldado', 12, 9, ['Guardia: Hoy hace frío. ¡Apúrense con esa leña!'], { in: [0, 1, 2] }],
+        ['l4', 'guerrero', 9, 5, null, { in: [4] }]]
+    }],
+    steps: [
+      { type: 'collect', kind: 'wood', text: 'Junta 4 atados de leña', items: [[3, 11], [24, 12], [4, 16], [21, 15]], intro: ['El fuerte de Arauco tiene cañones y puente levadizo. De frente no se puede.', 'Caupolicán: Ellos necesitan leña. Nosotros se la vamos a llevar.'] },
+      {
+        type: 'talk', carry: true, text: 'Reparte la leña a tus hombres',
+        say: { l1: ['Caupolicán: La maza va adentro del atado. Nadie la toca hasta mi señal.', 'Leñador: ¿Cuál es la señal?', 'Caupolicán: Cuando yo bote la leña.'], l2: ['Leñador: Caminaré despacio y mirando el suelo. Ellos creen que así somos.'], l3: ['Leñador: Los demás esperan entre los árboles, cerrando los caminos.'] }
+      },
+      { type: 'talk', carry: true, zone: 'night', text: 'Convence al guardia del portón', say: { guardia: ['Guardia: ¡Alto! ¿Qué traen ahí?', { ask: '¿Qué respondes?', opts: [['Leña, señor', ['Guardia: Ya era hora. Pasen, pasen.']], ['El frío es malo', ['Guardia: Y que lo digas. Pasen, y dejen algo en la garita.']]] }] } },
+      { type: 'reach', carry: true, text: 'Entra a la plaza del fuerte', at: [13, 6] },
+      { type: 'talk', carry: true, text: 'Da la señal junto a las casas', say: { l4: ['Leñador: Estamos todos adentro, toqui.', 'Caupolicán deja caer la leña.', 'Caupolicán: ¡AHORA!'] } },
+      { type: 'waves', weapon: 'maza', carry: false, zone: 'battle', text: 'Toma el fuerte de Arauco', guests: [['guerrero', 9, 6], ['guerrero', 17, 6], ['guerrero', 11, 4]], list: [[['soldado', 16, 3], ['soldado', 19, 5], ['soldado', 8, 7]], [['soldado', 20, 7], ['arcabucero', 16, 2], ['soldado', 7, 4]], [['capitan', 15, 7, { name: 'Un joven hidalgo' }], ['soldado', 19, 6]]] }],
+    outro: ['Un joven español salió solo a desafiar a todo un ejército. Le abrieron paso con respeto.', 'Los demás huyeron de noche. Por primera vez, un fuerte de Valdivia cambiaba de dueño.', 'Caupolicán: Ahora, Tucapel.']
+  },
+  {
+    name: 'LA VÍSPERA', title: 'La víspera', when: 'Concepción, diciembre de 1553', icon: 'spr:nancu', look: 'paje', zone: 'town',
+    memo: 'Tres mil flecheros marchan con Valdivia. Las flechas miran a quien las lleva.',
+    scenes: [
+      {
+        ground: 'stone', start: [9, 9], map: mk(20, 12, '#', [['C', 2, 2], ['C', 8, 2], ['C', 15, 2], ['B', 6, 3], ['B', 13, 3], ['T', 3, 8], ['T', 16, 8], ['G', 10, 11]]),
+        npcs: [
+          ['valdivia', 'valdivia', 9, 5, ['Valdivia: Mi yelmo, paje. El de las esmeraldas.']],
+          ['cayumanque', 'cayumanque', 12, 6, ['Cayumanque: Es un honor servir al Gobernador.']],
+          ['c1', 'capitan', 5, 6, ['Bobadilla: Un par de cargas y a casa.']],
+          ['c2', 'marcos', 14, 9, ['Marcos Veas: No me toca ir esta vez. Cuídate, amigo.']]]
+      },
+      {
+        ground: 'hill', dark: 'night', zone: 'night', start: [5, 11], loot: [[2, 2]],
+        map: mk(28, 16, 'TTA', [['F', 7, 10], ['F', 12, 5], ['F', 18, 11], ['h', 11, 11], ['B', 14, 11], ['B', 9, 4], ['h', 16, 6], ['T', 15, 9], ['T', 16, 9], ['T', 21, 6], ['T', 21, 7], ['o', 10, 7], ['d', 9, 8, 13, 1], ['d', 19, 2, 1, 12], ['d', 13, 2, 1, 12]]),
+        npcs: [
+          ['nancu', 'nancu', 8, 12, ['Ñancu: Ve. Yo te cubro.']],
+          ['f1', 'guerrero', 6, 9, ['Guerrero: Dicen que mañana disparamos contra los nuestros. Yo no sé si pueda.']],
+          ['valdivia', 'valdivia', 11, 3, ['Valdivia: Demasiado silencio. No me gusta esta selva.']],
+          ['cayumanque', 'cayumanque', 25, 3]]
+      }],
+    steps: [
+      {
+        type: 'talk', text: 'Escucha al cacique y a Valdivia', intro: ['El fuerte de Arauco ha caído. Valdivia se arma para castigar a los rebeldes.', 'Entonces llega una visita que nadie esperaba.'],
+        say: {
+          cayumanque: ['Cayumanque: Gobernador, vengo en paz. Le ofrezco tres mil flecheros contra los rebeldes.', 'Lautaro aprieta los dientes. ¡Cayumanque, el que envió la flecha, vendiéndose!'],
+          valdivia: ['Valdivia: Paje, tú mandarás a esos flecheros. Hablan tu lengua.', 'Valdivia te mira un instante más de lo normal. Después de tres años se da cuenta de que no sabe nada de ti.']
+        }
+      },
+      {
+        type: 'talk', scene: 1, text: 'Habla con el flechero de la fogata', intro: ['Última noche antes de Tucapel. El bosque está demasiado callado.'],
+        say: { nancu: ['Ñancu: Nadie corre como nosotros.', 'Lautaro: ¿Qué dijiste?', 'Ñancu: Andalién. Los piñones. ¿Tanto he crecido?', 'Lautaro: ¡Ñancu!', 'Ñancu: Baja la voz. Cayumanque está en el bosque, al noreste. Quiere verte. Los centinelas no duermen.'] }
+      },
+      {
+        type: 'talk', text: 'Llega al bosque sin que te vean', patrols: [[11, 8, RIGHT, 9, 21], [19, 4, DOWN, 2, 13], [13, 12, UP, 2, 13]],
+        say: { cayumanque: ['Cayumanque: En Concepción me miraste con odio. Bien hecho. Si tú me creíste, Valdivia también.', 'Lautaro: Entonces los tres mil flecheros...', 'Cayumanque: Son tuyos. Yo puse las flechas en tus manos. Tú decides hacia dónde apuntan.', { ask: 'La flecha de la guerra pesa en tu poncho.', opts: [['Estoy listo', ['Cayumanque: Tu padre lo sabía. Los demás hemos tenido que esperar.']], ['Tengo miedo', ['Cayumanque: Bien. El miedo afina la mirada. Que no te tape la boca.']]] }] }
+      },
+      { type: 'talk', patrols: [], text: 'Vuelve con Ñancu', say: { nancu: ['Lautaro: Mañana, cuando toque la trompeta, los flecheros apuntarán hacia el otro lado.', 'Ñancu: Llevo tres años esperando que alguien diga eso. Voy contigo. Desde ahora y hasta el final.', { join: 'nancu' }] } }],
+    outro: ['Al amanecer el ejército siguió su marcha. Entre los árboles, miles de ojos lo miraban pasar.']
+  },
+  {
+    name: 'TUCAPEL', title: 'Tucapel', when: '25 de diciembre de 1553', icon: 'tile:fire', look: 'paje', zone: 'night',
+    memo: 'En lo alto de la loma, con la trompeta en la mano, un paje deja de serlo.',
+    scenes: [{
+      ground: 'hill', start: [4, 9], loot: [[2, 15]],
+      map: mk(32, 18, 'TTA', [['P', 20, 1, 11, 1], ['X', 21, 2], ['X', 24, 2], ['f', 27, 3], ['X', 29, 2], ['f', 22, 5], ['M', 9, 1, 1, 5], ['M', 9, 12, 1, 5], ['o', 9, 6], ['o', 9, 11], ['X', 28, 14], ['f', 25, 14]], 'obT', 8),
+      npcs: [
+        ['valdivia', 'valdivia', 7, 9, null, { in: [0] }],
+        ['f1', 'guerrero', 3, 6, ['Guerrero: Esperamos tu señal.'], { in: [0] }],
+        ['f2', 'mujer', 5, 12, ['Guerrera: La cuerda está tensa.'], { in: [0] }]]
+    }],
+    steps: [
+      {
+        type: 'talk', text: 'Prepara a los flecheros', intro: ['El fuerte de Tucapel humea en ruinas. De los cerros bajan miles de guerreros.', 'La batalla va mal. Los guerreros empiezan a retroceder.'],
+        say: {
+          valdivia: ['Valdivia: ¡Ya casi son nuestros! Paje, quédate en la loma con tus flecheros.', 'Valdivia: Tú eres mi última carta. Cuando toque atacar, ¡ataca!', 'Lautaro: Atacaré, señor.'],
+          f1: ['Guerrero: Los nuestros retroceden. ¿Qué hacemos?', 'Lautaro: Mirar los caballos. ¿Ves la espuma? Un poco más. Solo un poco más.'],
+          f2: ['Guerrera: ¿Es verdad que serviste la mesa de Valdivia?', 'Lautaro: Es verdad. Hoy retiro los platos.']
+        }
+      },
+      {
+        type: 'waves', look: 'hero', weapon: 'lanza', horn: true, zone: 'battle', text: 'Cambia el rumbo de la batalla', guests: [['guerrero', 3, 7], ['guerrero', 5, 11], ['guerrero', 6, 8]],
+        intro: ['Lautaro se arranca la camisa de paje, sube a la loma y hace sonar la trompeta.', 'Lautaro: ¡Hermanos! ¡Sus caballos no tienen aliento! ¡Los hombres de metal también se cansan!', 'Lautaro: ¡No hay batalla perdida mientras quede uno de pie! ¡Por nuestra tierra!', 'Pulsa C para tocar el cuerno: tu grupo ataca con más fuerza y el enemigo cercano vacila.'],
+        list: [[['soldado', 13, 6, { stun: 200 }], ['soldado', 14, 9, { stun: 200 }], ['soldado', 13, 12, { stun: 200 }]], [['soldado', 22, 7], ['jinete', 24, 9], ['soldado', 22, 12], ['arcabucero', 23, 10]], [['jinete', 26, 7], ['jinete', 26, 11], ['soldado', 22, 8], ['capitan', 23, 9, { name: 'Capitán Bobadilla' }]]]
+      }],
+    outro: ['Los guerreros que huían se dieron vuelta. Nadie había visto nunca algo así.', 'En la loma, Colocolo sonrió. Y entre el humo apareció un jinete de capa grana.']
+  },
+  {
+    name: 'EL DUELO', title: 'El Conquistador y el héroe', when: 'Tucapel, al atardecer', icon: 'spr:valdivia', look: 'hero', weapon: 'lanza', horn: true, zone: 'boss',
+    memo: 'El maestro y el alumno, frente a frente.',
+    scenes: [
+      { ground: 'ash', dark: 'dusk', start: [8, 9], solo: true, map: mk(17, 12, 'P', [['X', 2, 2], ['X', 14, 2], ['f', 5, 2], ['f', 11, 2], ['X', 2, 9], ['X', 14, 9]]) },
+      {
+        ground: 'grass', dark: 'night', zone: 'camp', start: [10, 10], map: mk(22, 13, 'TAT', [['F', 10, 5], ['R', 3, 2], ['R', 16, 2], ['Y', 13, 3]], 'bT', 4),
+        npcs: [
+          ['valdivia', 'valdivia', 10, 7, ['Valdivia: Mira qué claras se ven las estrellas aquí.']], ['colocolo', 'colocolo', 8, 4, ['Colocolo: Hoy tu nombre dará la vuelta a la tierra.']],
+          ['caupolican', 'caupolican', 12, 5, ['Caupolicán: Peleas como si el suelo te empujara.']], ['cacique', 'puchecalco', 14, 7, ['El viejo cacique aprieta su garrote y no contesta.']]]
+      }],
+    steps: [
+      { type: 'waves', text: 'Vence a Pedro de Valdivia', intro: ['Valdivia: ¿Tú? ¿Mi paje?', 'Lautaro: Me llamo Lautaro. Se lo dije la primera noche.', 'Lautaro: ¡Huya, Valdivia! ¡Todavía puede irse!', 'Valdivia: ¿Huir? ¡Traidor! ¡En guardia!'], list: [[['valdivia', 8, 3]]] },
+      {
+        type: 'talk', scene: 1, text: 'Habla en el consejo', intro: ['Esa noche los caciques juzgan al prisionero.'],
+        say: {
+          valdivia: ['Valdivia: Te lo di todo, muchacho.', 'Lautaro: Me dio un oficio que no pedí. Lo demás lo aprendí mirando.', { ask: '¿Qué pides al consejo?', opts: [['Que viva', ['Lautaro: Pido su vida. No quiero que nos parezcamos a ellos.']], ['Que se vaya lejos', ['Lautaro: Que se vaya al norte y cuente lo que vio. Eso vale más que su muerte.']]] }],
+          colocolo: ['Colocolo: El muchacho pide clemencia. Sus razones pesan. Caciques, hablemos con calma.'],
+          caupolican: ['Caupolicán: Sin ti, hoy estaríamos corriendo. Desde ahora mandas a mi lado.']
+        }
+      }],
+    outro: ['Lautaro estaba convenciendo al consejo. Pero un viejo cacique, ciego de rabia, no quiso esperar.', 'Un solo golpe de garrote terminó con el juicio y con el conquistador de Chile.', 'Lautaro no celebró esa muerte. Se quedó junto al fuego hasta la mañana.']
+  }
+);
+
+/* ---------- III. El toqui joven ---------- */
+STORY.push(
+  {
+    name: 'LOS RELEVOS', title: 'Muchos ejércitos', when: 'Arauco, fines de 1553', icon: 'spr:tucapel', look: 'hero', weapon: 'lanza', horn: true, zone: 'camp',
+    memo: 'Ellos tienen un ejército. Nosotros tendremos muchos, uno detrás de otro.',
+    scenes: [{
+      ground: 'grass', start: [14, 14], loot: [[27, 2]], horse: [18, 14],
+      map: mk(30, 18, 'TTA', [['R', 13, 1], ['R', 4, 4], ['R', 23, 4], ['F', 14, 7], ['Y', 17, 4], ['R', 3, 12], ['w', 23, 12, 5, 3]], 'bTo', 10),
+      npcs: [
+        ['colocolo', 'colocolo', 12, 5, ['Colocolo: Hasta los viejos te escuchan. No lo malgastes.']],
+        ['caupolican', 'caupolican', 16, 6, ['Caupolicán: Yo soy el tronco. Tú eres el viento. Hacen falta los dos.']],
+        ['tucapel', 'tucapel', 21, 9, ['Tucapel: ¿Vienes a hablar o a pelear?'], { in: [0, 1, 3] }],
+        ['chillican', 'chillican', 7, 10, ['Chillicán: Muéstrame orden, no gritos.'], { in: [0, 1, 2, 3, 4, 6] }],
+        ['nina', 'nino', 10, 14, ['Niña: ¿Es verdad que hablas con los caballos?'], { w: 2 }],
+        ['mujer', 'mujer', 24, 10, ['Mujer: Guarda parte del trigo, toqui. La guerra también come.'], { w: 1 }]]
+    }],
+    steps: [
+      {
+        type: 'talk', text: 'Habla con los toquis', intro: ['El consejo nombra a Lautaro capitán general. Tiene menos de veinte años.'],
+        say: {
+          caupolican: ['Caupolicán: Vencimos una vez. Volverán con más caballos y más cañones.', 'Lautaro: Que vuelvan. Pelearemos por turnos: un escuadrón ataca, otro descansa y otro espera.'],
+          colocolo: ['Colocolo: Buena idea. Pero necesitas capitanes que no se rindan. Tucapel no respeta a nadie, y Chillicán respeta solo el orden.']
+        }
+      },
+      { type: 'talk', text: 'Busca a Tucapel, al este', say: { tucapel: ['Tucapel: ¿El paje viene a darme órdenes? Mis órdenes me las da mi maza.', 'Lautaro: Si te gano, peleas conmigo.', 'Tucapel: ¿Y si gano yo?', 'Lautaro: Te cuento cómo es el vino de Valdivia.', 'Tucapel: ¡Ja! ¡Trato hecho!'] } },
+      { type: 'waves', solo: true, zone: 'boss', text: 'Gana el combate amistoso', list: [[['rival', 21, 9, { look: 'tucapel', name: 'Tucapel', weapon: WEAPONS.maza }]]] },
+      { type: 'talk', solo: false, zone: 'camp', text: 'Ayuda a Tucapel a levantarse', say: { tucapel: ['Tucapel: Hacía años que nadie me botaba. ¡Otra vez! No, mañana. Hoy me duele todo.', 'Tucapel: Iré donde vayas, muchacho. Alguien tiene que cuidarte de los que piensan demasiado.', { join: 'tucapel' }] } },
+      { type: 'talk', text: 'Busca a Chillicán, al oeste', say: { chillican: ['Chillicán: He visto a muchos valientes morir en desorden. Tus relevos me interesan.', 'Chillicán: Corre tú primero. Si llegas a cada estandarte a tiempo, mis hombres te seguirán.'] } },
+      { type: 'flags', text: 'Llega a cada estandarte a tiempo', n: 6 },
+      { type: 'talk', text: 'Vuelve con Chillicán', say: { chillican: ['Chillicán: No gritaste ni una vez y todos entendieron. Eso es mandar.', 'Chillicán: Mi lanza es tuya, toqui. Y también mi consejo, aunque no lo pidas.', { join: 'chillican' }] } }],
+    outro: ['Un mensajero interrumpe la fiesta. Catorce jinetes con armadura bajan por la cordillera de Nahuelbuta.', 'Lautaro: No esperen que vengan. Vamos a su encuentro.']
+  },
+  {
+    name: 'LOS CATORCE', title: 'Los Catorce de la Fama', when: 'Nahuelbuta, enero de 1554', icon: 'horse:negro', look: 'hero', weapon: 'lanza', horn: true, zone: 'battle', ground: 'hill',
+    memo: 'Catorce jinetes buscan a un Gobernador que ya no existe.',
+    scenes: [{
+      start: [4, 7], horse: [2, 9], loot: [[17, 1], [32, 11]],
+      map: mk(36, 14, 'MMA', [['~', 14, 10, 7, 3], ['M', 10, 1, 2, 3], ['M', 24, 9, 2, 4], ['d', 1, 6, 34, 1], ['A', 8, 10], ['A', 27, 3]], 'ooT', 9),
+      npcs: [['mensajero', 'cayumanque', 6, 5, null, { in: [0] }]]
+    }],
+    steps: [
+      { type: 'talk', text: 'Escucha al mensajero', zone: 'camp', say: { mensajero: ['Mensajero: Son catorce, toqui. Los manda Gómez de Almagro. No saben que Valdivia ha muerto.', 'Lautaro: El jinete carga siempre en línea recta. Háganse a un lado y golpeen cuando se detenga.', 'Lautaro: Y si alguien quiere montar, mi overo está ahí atrás.'] } },
+      { type: 'waves', zone: 'battle', text: 'Detén a los jinetes', list: [[['jinete', 24, 4], ['jinete', 25, 6], ['jinete', 24, 8], ['jinete', 28, 5]], [['jinete', 30, 4], ['jinete', 31, 6], ['jinete', 30, 8], ['jinete', 33, 5], ['jinete', 33, 7]]], after: ['El cielo se cierra. Los adversarios se separan para respirar.', 'Un flechazo hiere a un jinete. Él mismo se arranca la flecha y vuelve a montar.', 'Lautaro: Son valientes. Que nadie se confíe.'] },
+      { type: 'waves', dark: 'storm', text: 'Última carga bajo la tormenta', list: [[['jinete', 28, 4], ['jinete', 29, 8], ['jinete', 31, 5], ['jinete', 31, 7], ['gomez', 27, 6]]] }],
+    outro: ['El granizo separó a los que quedaban. Unos pocos llegaron a Purén, a pie y sin yelmo.', 'Mensajero: ¡Lautaro! Francisco de Villagra viene con ocho cañones. Su casa de Concepción lo espera.', 'La casa de Villagra. Allí está Guacolda.']
+  },
+  {
+    name: 'MARIHUENU', title: 'La cuesta de Marihuenu', when: 'Febrero de 1554', icon: 'tile:cannon', look: 'hero', weapon: 'lanza', horn: true, zone: 'camp', ground: 'hill',
+    memo: 'Una cuesta frente al mar, unos lazos de enredadera y una buena broma.',
+    scenes: [
+      {
+        start: [12, 12], loot: [[2, 11]],
+        map: mk(26, 15, 'MMA', [['V', 1, 1, 3, 9], ['R', 12, 1], ['R', 18, 4], ['F', 12, 6], ['d', 5, 9, 20, 1]], 'Tob', 9),
+        npcs: [
+          ['tejedor', 'aldeano', 9, 6, ['Aldeano: Enredadera trenzada. Aguanta un caballo entero.']],
+          ['millaray', 'millaray', 16, 7, ['Millaray: Los niños ya discuten quién hace de general.']],
+          ['nina', 'nino', 18, 8, ['Niña: ¡Yo soy un ejército!'], { w: 1 }],
+          ['trewa', 'trewa', 21, 11, ['¡Guau!'], { in: [0, 1] }],
+          ['vigia', 'guerrero', 6, 11, ['Guerrero: Suben por la costa. Arrastran los cañones cuesta arriba.']]]
+      },
+      {
+        zone: 'battle', weapon: 'lazo', start: [7, 11], loot: [[24, 13]],
+        map: mk(28, 16, 'MMA', [['V', 1, 1, 3, 14], ['V', 4, 14, 8, 1], ['o', 9, 8], ['o', 17, 9], ['o', 13, 5], ['A', 22, 12]], 'obT', 5),
+        guests: [['guerrero', 6, 9], ['guerrero', 9, 11]]
+      }],
+    steps: [
+      {
+        type: 'talk', text: 'Prepara la batalla', intro: ['Villagra acampa abajo, junto al río. Lautaro lo dejará subir.'],
+        say: {
+          tejedor: ['Aldeano: Aquí están los lazos, toqui. Varas largas con un nudo corredizo en la punta.', 'Lautaro: Se pasan por el cuello del jinete y se tira. Sin jinete, el caballo se va a su casa.'],
+          millaray: ['Millaray: Mis mujeres quieren pelear, no mirar.', 'Lautaro: Hoy harán algo mejor. Tomen lanzas, junten a los niños y párense en el fondo del valle.', 'Millaray: ¿Para qué?', 'Lautaro: Para que Villagra crea que son el segundo ejército.', 'Millaray: Eso me gusta. Pero la próxima vez, lanzas de verdad.'],
+          vigia: ['Guerrero: Son ocho cañones, toqui. Cada uno espanta como un volcán.', 'Lautaro: Y cada uno tarda lo que dura un Padrenuestro. Cuenten y avancen.']
+        }
+      },
+      {
+        type: 'talk', dark: 'night', text: 'Un perro ladra. ¡Que se calle!', intro: ['De noche, con el ejército escondido, un perro empieza a ladrar.'],
+        say: { trewa: ['El perro te muestra los dientes. Está flaco y tiene miedo.', { ask: '¿Qué haces?', opts: [['Darle comida', ['Le das tu charqui. Lo piensa un momento y se lo traga entero.']], ['Sentarte a su lado', ['Te sientas en el suelo. Después de un rato apoya el hocico en tu rodilla.']]] }, 'Lautaro: Te llamarás Trewa. Quiere decir perro. No tengo mucha imaginación a esta hora.', { join: 'trewa' }] }
+      },
+      {
+        type: 'waves', scene: 1, text: 'Silencia los 8 cañones', intro: ['Amanece. Villagra ya está en la cumbre y los caminos se cierran detrás de él.', 'Lautaro: ¡Primero un escuadrón, después otro! ¡Que no descansen!', 'El lazo llega lejos y desmonta a los jinetes de un solo golpe.'],
+        list: [
+          [['canon', 8, 1, { dir: DOWN, phase: 0 }], ['canon', 12, 1, { dir: DOWN, phase: 45 }], ['canon', 16, 1, { dir: DOWN, phase: 90 }], ['canon', 20, 1, { dir: DOWN, phase: 60 }], ['canon', 26, 4, { dir: LEFT, phase: 20 }], ['canon', 26, 7, { dir: LEFT, phase: 65 }], ['canon', 26, 10, { dir: LEFT, phase: 100 }], ['canon', 26, 13, { dir: LEFT, phase: 40 }], ['jinete', 20, 6], ['arcabucero', 22, 9]],
+          [['jinete', 23, 4], ['jinete', 23, 8], ['jinete', 22, 12], ['soldado', 20, 10]]]
+      }],
+    outro: ['Villagra: ¡Otro ejército en el valle! ¡Nos rodean!', 'En el valle, las mujeres levantan las lanzas y los niños gritan más fuerte que nadie.', 'Lautaro se ríe a carcajadas. Hacía años que no se reía así.']
+  },
+  {
+    name: 'CONCEPCIÓN', title: 'La ciudad vacía', when: 'Concepción, febrero de 1554', icon: 'tile:boat', look: 'hero', weapon: 'lanza', horn: true, zone: 'battle',
+    memo: 'Ganar una batalla y llegar tarde a lo único que uno quería.',
+    scenes: [
+      { ground: 'hill', start: [15, 4], loot: [[28, 2]], map: mk(32, 10, 'MMA', [['.', 0, 2, 32, 5], ['V', 0, 7, 32, 3], ['o', 8, 3], ['o', 13, 5], ['o', 21, 3], ['o', 24, 5]]), guests: [['guerrero', 18, 3], ['guerrero', 18, 6]] },
+      {
+        ground: 'dirt', zone: 'sad', dark: 'dusk', start: [12, 14], loot: [[2, 13]],
+        map: mk(28, 17, 'P', [['V', 1, 1, 26, 3], ['N', 18, 1], ['=', 13, 3, 2, 1], ['C', 3, 6], ['C', 9, 6], ['C', 17, 6], ['C', 23, 6], ['C', 5, 11], ['C', 19, 11], ['B', 12, 9], ['B', 15, 6], ['O', 13, 11], ['G', 13, 16]]),
+        npcs: [
+          ['puerta', 'none', 18, 8, ['La puerta de Villagra golpea con el viento.']],
+          ['cinta', 'none', 24, 9, ['Quedan pisadas pequeñas en el polvo.']],
+          ['muelle', 'none', 13, 4, ['El mar no devuelve nada.'], { in: [2] }],
+          ['fraile', 'fraile', 7, 9, ['Fraile: Me quedé con los enfermos. Alguien tenía que quedarse.']],
+          ['mujer', 'mujer', 21, 14, ['Mujer: Se llevaron todo. Hasta el pan caliente.'], { w: 1 }]]
+      }],
+    steps: [
+      { type: 'waves', text: 'No dejes escapar a más de 5', maxEscape: 5, intro: ['Chivilingo. Los españoles huyen por la cornisa, sobre el mar.', 'Córtales el paso. El que cae al abismo no vuelve a pelear.'], list: [[['soldado', 1, 2, { flee: 1, fleeY: 32 }], ['soldado', 1, 4, { flee: 1, fleeY: 64 }], ['soldado', 2, 6, { flee: 1, fleeY: 96 }]], [['soldado', 1, 3, { flee: 1, fleeY: 48 }], ['soldado', 1, 5, { flee: 1, fleeY: 80 }], ['soldado', 2, 6, { flee: 1, fleeY: 96 }]], [['soldado', 1, 2, { flee: 1, fleeY: 32 }], ['soldado', 2, 4, { flee: 1, fleeY: 64 }], ['soldado', 1, 5, { flee: 1, fleeY: 80 }], ['soldado', 1, 6, { flee: 1, fleeY: 96 }]]], after: ['Lautaro: ¡A Concepción! ¡Ahora mismo!', 'Guerrero: Toqui, no podemos dar un paso más.', 'Lautaro quiere gritarles. Los mira. Tienen razón. Espera tres días, los más largos de su vida.'] },
+      {
+        type: 'talk', scene: 1, text: 'Busca a Guacolda en la ciudad', intro: ['Concepción. Las puertas están abiertas y nadie responde.'],
+        say: { puerta: ['La casa de Villagra. En una silla hay un paño a medio bordar: dos naranjas y una flecha.', 'Lautaro: Estuvo aquí. Hace poco.'], cinta: ['Una cinta de lana enredada en la reja. Apunta hacia el puerto.'], fraile: ['Fraile: Acaban de huir. Los soldados por tierra. Las mujeres y los sirvientes, en los barcos.'] }
+      },
+      { type: 'talk', text: 'Corre al muelle', say: { muelle: ['Un barco se aleja en la bruma. En la popa hay una figura pequeña que no se mueve.', 'Lautaro: ¡Guacolda!', 'El viento viene del mar. No puede oírte.', 'Tus compañeros se quedan atrás, en silencio. Trewa se sienta a tu lado.'] } }],
+    outro: ['Esa tarde ardió Concepción. Lautaro gritó su nombre y sus victorias frente al mar.', 'Sus guerreros lo aclamaban. Solo Ñancu notó que le temblaba la voz.']
+  },
+  {
+    name: 'LA IMPERIAL', title: 'La batalla de las nubes', when: 'La Imperial, 1554', icon: 'tile:araucaria', look: 'hero', weapon: 'lanza', horn: true, zone: 'camp', ground: 'grass',
+    memo: 'Hay enemigos que no llevan armadura. El miedo es uno de ellos.',
+    scenes: [{
+      start: [13, 13], loot: [[2, 14]],
+      map: mk(28, 17, 'TTA', [['F', 13, 8], ['R', 5, 3], ['R', 20, 3], ['Y', 13, 4], ['o', 9, 12], ['o', 18, 11]], 'Tob', 14),
+      npcs: [
+        ['caupolican', 'caupolican', 15, 9, ['Caupolicán: Yo cargué un tronco dos días. Esto pesa más.'], { in: [0, 1] }],
+        ['g1', 'guerrero', 6, 8, ['Guerrero: Míralos. Pelean por nosotros.'], { in: [0, 1] }],
+        ['g2', 'guerrero', 21, 9, ['Guerrero: No quiero mirar.'], { in: [0, 1] }],
+        ['machi', 'machi', 14, 6, ['Machi: Antes de la guerra se le pregunta a la tierra.'], { in: [0, 1] }]]
+    }],
+    steps: [
+      { type: 'talk', text: 'Habla con Caupolicán', intro: ['Queda un gran fuerte español en el sur: la Imperial. Los dos ejércitos se juntan para atacarlo.'], say: { caupolican: ['Caupolicán: Somos miles. Mañana la ciudad será nuestra.', 'Un relámpago parte el cielo en dos. La gente deja caer las armas.'] } },
+      {
+        type: 'talk', dark: 'storm', zone: 'boss', text: 'Habla con los que tienen miedo',
+        say: {
+          g1: ['Guerrero: ¡Mira las nubes, toqui! ¡Son nuestros muertos peleando contra los de ellos!', { ask: '¿Qué le dices?', opts: [['Es solo lluvia', ['Guerrero: No, toqui. Tú viviste lejos. Por eso no los ves.']], ['¿Quién va ganando?', ['Guerrero: Las nubes de ellos empujan. Nos están corriendo.']]] }],
+          g2: ['Guerrero: Mi abuelo está ahí arriba. Reconocí su manera de caminar.', 'Lautaro mira el cielo. Le gustaría ver algo. Solo ve nubes, y se siente muy solo.'],
+          machi: ['Machi: Tú no crees en esto. No importa. Respeta el miedo de tu gente y tu gente respetará tu valor.']
+        }
+      },
+      { type: 'survive', text: 'Resiste hasta que pase la tormenta', sec: 45, intro: ['Los españoles salen de la ciudad aprovechando la confusión.', 'Lautaro: ¡Cubran a los que huyen!', 'Aléjate de las marcas del suelo: ahí caerá el rayo.'], spots: [[2, 2], [25, 14], [25, 2], [2, 13]] }],
+    outro: ['Las nubes amigas se perdieron detrás de los cerros. Para los guerreros, la batalla ya había terminado.', 'Nadie pudo detenerlos. Lautaro caminó solo hasta la ruka de su padre.', 'Curiñancu: Ganaste a los hombres de metal, hijo. El miedo es más viejo que ellos. Ten paciencia.']
+  }
+);
+
+/* ---------- IV. La campaña final ---------- */
+const mataquito = () => mk(28, 17, 'T', [['R', 4, 2], ['R', 10, 2], ['R', 4, 11], ['F', 9, 7], ['F', 17, 8], ['Y', 13, 5], ['~', 1, 15, 26, 1], ['m', 19, 11, 6, 3], ['d', 14, 7, 13, 1], ['o', 21, 3], ['b', 24, 5]], 'bTo', 6);
+STORY.push(
+  {
+    name: 'EL HAMBRE', title: 'La voluntad de vivir', when: 'Arauco, invierno de 1554', icon: 'tile:basket', look: 'hero', weapon: 'lanza', horn: true, zone: 'sad', ground: 'winter',
+    memo: 'Un cofre de oro no alcanza para hacer una sopa.',
+    scenes: [{
+      start: [15, 15], loot: [[2, 2]],
+      map: mk(32, 18, 'TTA', [['R', 5, 4], ['R', 14, 3], ['R', 24, 5], ['F', 15, 8], ['~', 1, 13, 6, 3], ['Y', 18, 6], ['R', 23, 12]], 'Tbo', 16),
+      npcs: [
+        ['anciana', 'machi', 7, 7, ['Anciana: Come tú también. Un toqui flaco asusta poco.']],
+        ['nino', 'nino', 16, 10, ['Niño: Trewa me prestó su palo.'], { w: 1 }],
+        ['madre', 'mujer', 25, 8, ['Mujer: Hoy hay sopa. Mañana veremos.']],
+        ['millaray', 'millaray', 20, 14, ['Millaray: Los campos no se siembran solos, toqui.'], { in: [0, 1, 2, 4] }],
+        ['cofre', 'barrel', 12, 9, ['Un barril con monedas de oro españolas. Los niños las usan para jugar.']]]
+    }],
+    steps: [
+      {
+        type: 'talk', text: 'Habla con la gente de la aldea', intro: ['Por pelear nadie cosechó. Llegaron el invierno, el hambre y la peste.', 'Lautaro lo había advertido. Tener razón no le sirve a nadie para comer.'],
+        say: {
+          anciana: ['Anciana: Los míos comen una vez al día. Los niños, dos. Yo ya comí ayer.'],
+          nino: ['Niño: Toqui, ¿el oro se come?', 'Lautaro: No. Por eso ellos siempre tienen hambre.'],
+          millaray: ['Millaray: Mis mujeres están buscando comida. ¿Nos ayudas o viniste a dar un discurso?', { ask: 'Millaray se cruza de brazos.', opts: [['Dime dónde busco', ['Millaray: Entre los árboles y junto al agua. Todavía queda algo.']], ['Tienes razón', ['Millaray: Ya lo sé. Vamos.']]] }]
+        }
+      },
+      { type: 'collect', kind: 'basket', text: 'Encuentra 7 canastos de comida', items: [[2, 11], [10, 15], [29, 2], [20, 2], [29, 15], [10, 2], [2, 8]] },
+      {
+        type: 'talk', text: 'Reparte la comida',
+        say: { anciana: ['Anciana: Primero los niños.', 'Lautaro: Alcanza para todos. Hoy alcanza.'], madre: ['Mujer: Mi hombre murió en Marihuenu. Usted le enseñó a usar el lazo.', 'Lautaro no encuentra qué decir. Le deja su propia parte.'], nino: ['Niño: ¡Piñones! ¡Trewa, mira, piñones!'] },
+        after: ['Ladridos en el bosque. No es Trewa.', 'Millaray: ¡Los perros de Pedro de Villagra! ¡A las rukas, rápido!']
+      },
+      { type: 'waves', zone: 'battle', text: 'Defiende la aldea', guests: [['millaray', 18, 12], ['mujer', 13, 11]], list: [[['perro', 2, 4], ['perro', 29, 9], ['perro', 11, 15], ['perro', 29, 4]], [['perro', 2, 10], ['perro', 28, 14], ['soldado', 28, 10], ['soldado', 2, 5]], [['perro', 12, 15], ['jinete', 29, 9], ['soldado', 3, 9], ['capitan', 28, 9, { name: 'Capitán de los perros' }]]] },
+      { type: 'talk', zone: 'sad', guests: [], text: 'Habla con Millaray', say: { millaray: ['Millaray: No se llevaron a ninguno. A ninguno, Lautaro.', 'Lautaro: Hoy el discurso lo diste tú.', 'Millaray: Sembraremos en primavera, y esta vez nadie tocará esa cosecha. Mi batallón y yo vamos contigo.', { join: 'millaray' }] } }],
+    outro: ['Desde todos los rincones de la selva fueron llegando los que habían sobrevivido.', 'Traían pocas armas y mucha memoria. Una voz sola le pedía a Lautaro que volviera a tocar el cuerno.']
+  },
+  {
+    name: 'EL BOSQUE', title: 'El bosque que camina', when: 'Penco, diciembre de 1555', icon: 'tile:bush', look: 'hero', weapon: 'lanza', horn: true, zone: 'night',
+    memo: 'Una flecha diminuta con una flor. Alguien espera dentro del fuerte.',
+    scenes: [
+      {
+        ground: 'grass', dark: 'dawn', solo: true, start: [3, 16], loot: [[25, 16]],
+        map: mk(28, 19, 'TTA', [['#', 1, 1, 26, 1], ['P', 1, 4, 26, 1], ['d', 23, 4], ['d', 23, 3], ['b', 5, 13], ['b', 10, 15], ['b', 9, 11], ['b', 14, 13], ['b', 13, 9], ['b', 18, 11], ['b', 18, 7], ['b', 22, 9], ['b', 23, 6], ['o', 7, 9], ['o', 15, 7], ['o', 21, 13], ['T', 4, 9], ['T', 25, 11]]),
+        foes: [['arcabucero', 4, 2], ['arcabucero', 10, 2], ['arcabucero', 16, 2], ['arcabucero', 21, 2]],
+        npcs: [['nino', 'nino', 5, 16, ['Niño: ¡Suerte, toqui!']]]
+      },
+      {
+        ground: 'dirt', zone: 'battle', start: [13, 14], loot: [[2, 14]],
+        map: mk(27, 17, 'P', [['C', 3, 2], ['C', 9, 2], ['C', 15, 2], ['C', 21, 2], ['O', 12, 7], ['B', 7, 10], ['B', 8, 10], ['B', 18, 10], ['C', 3, 11], ['C', 21, 11]]),
+        guests: [['mujer', 11, 14], ['mujer', 16, 14]],
+        npcs: [['guacolda', 'guacolda', 13, 10, null, { in: [3] }]]
+      }],
+    steps: [
+      { type: 'talk', text: 'Habla con el niño', intro: ['Los españoles han reconstruido Concepción. Lautaro vuelve por segunda vez.'], say: { nino: ['Niño: Toqui, me dieron esto para ti. Una mujer, adentro.', 'Es una flecha del largo de un dedo. Cerca de la punta lleva atada una flor seca de naranjo.', 'Lautaro: Guacolda.'] } },
+      { type: 'reach', camo: true, text: 'Avanza hasta la brecha', at: [23, 3], intro: ['Cada guerrero avanza cubierto de ramas. Desde lejos parecen un bosque.', 'Los arcabuceros disparan a lo que se mueve. Quédate quieto, o entra en un matorral, y no te verán.'], after: ['Vigía: ¡El bosque camina! ¡El bosque camina!', 'Lautaro: ¡Arriba! ¡Salten la empalizada!'] },
+      { type: 'waves', scene: 1, text: 'Despeja la plaza', intro: ['Lautaro cruza el foso de un salto. Detrás de él entran las mujeres de Millaray.'], list: [[['soldado', 6, 5], ['soldado', 13, 5], ['soldado', 19, 5]], [['soldado', 4, 8], ['arcabucero', 13, 4], ['arcabucero', 23, 8], ['soldado', 20, 9]], [['capitan', 13, 5, { name: 'Capitán de Concepción' }], ['soldado', 8, 6], ['soldado', 18, 6], ['jinete', 23, 6]]] },
+      { type: 'talk', zone: 'sad', guests: [], text: 'Hay alguien en la plaza', say: { guacolda: ['Una muchacha con una lanza en la mano y las trenzas deshechas. Te mira. No dice nada.', 'Lautaro: Te demoraste.', 'Guacolda: ¿Yo? ¡Tú te demoraste tres años!', { ask: 'Guacolda se ríe y llora a la vez.', opts: [['Tomarle la mano', ['La mano sigue tibia, como aquella noche.']], ['Perdóname', ['Guacolda: Te perdono. Pero la próxima vez vengo yo a buscarte.']]] }, 'Lautaro: En mi tierra hay un lugar para ti.', 'Guacolda: No me rescates, Lautaro. Camina conmigo.', { join: 'guacolda' }] } }],
+    outro: ['Concepción cayó por segunda vez. En todo Chile se hablaba de un solo hombre.', 'Él, en cambio, hablaba con una sola persona.']
+  },
+  {
+    name: 'GRANDES DÍAS', title: 'Los grandes días de Arauco', when: 'Arauco, verano de 1556', icon: 'spr:rengo', look: 'hero', weapon: 'lanza', horn: true, zone: 'fiesta', ground: 'grass',
+    memo: 'Hubo una vez una fiesta tan grande que hasta los volcanes se callaron.',
+    scenes: [{
+      start: [16, 17], loot: [[30, 2]], horse: [28, 17],
+      map: mk(34, 20, 'TTA', [['R', 4, 2], ['R', 10, 1], ['R', 20, 1], ['R', 27, 3], ['F', 9, 8], ['F', 16, 11], ['F', 25, 9], ['Y', 16, 5], ['R', 3, 13], ['~', 27, 13, 6, 2], ['w', 8, 16, 4, 2]], 'bT', 8),
+      npcs: [
+        ['caupolican', 'caupolican', 15, 7, ['Caupolicán: Hoy no soy toqui. Hoy soy juez de carreras.']],
+        ['colocolo', 'colocolo', 18, 6, ['Colocolo: He visto muchas fiestas. Esta la van a contar.']],
+        ['rengo', 'rengo', 24, 11, ['Rengo: ¡El que quiera luchar, que pase!'], { in: [0, 1, 2, 4] }],
+        ['orompello', 'orompello', 11, 11, ['Orompello: ¡Fue empate! ¡Todos lo vieron!'], { in: [0, 1, 2, 3, 4, 5] }],
+        ['leucoton', 'leucoton', 13, 12, ['Leucotón: El dardo no miente. El mío llegó más lejos.'], { in: [0, 1, 2, 3, 4, 5] }],
+        ['puchecalco', 'puchecalco', 30, 7, ['Puchecalco: Todavía no me preguntes.']],
+        ['nina', 'nino', 7, 11, ['Niña: ¡Trewa sabe bailar!'], { w: 2 }],
+        ['mujer', 'mujer', 20, 14, ['Mujer: Prueba el muday, toqui. Lo hice yo.', 'Mujer: ¿Cómo que quién paga? ¡Es una fiesta!'], { w: 2 }],
+        ['padre', 'curinancu', 6, 5, ['Curiñancu: Tu madre habría bailado hasta caerse.']],
+        ['guacolda', 'guacolda', 7, 14, null, { in: [6] }]]
+    }],
+    steps: [
+      { type: 'talk', text: 'Saluda a los toquis', intro: ['Vienen de la selva, de la montaña y de las islas. Arauco celebra.'], say: { caupolican: ['Caupolicán: ¡Por fin! Falta uno para la carrera de estandartes. El premio es un lebrel, pero ya tienes perro.', 'Lautaro: Corro igual.'], colocolo: ['Colocolo: Diviértete, muchacho. También eso se aprende.'] } },
+      { type: 'flags', text: 'Gana la carrera de estandartes', word: 'Estandarte', n: 6 },
+      { type: 'talk', text: 'Acepta el reto de Rengo', say: { rengo: ['Rengo: Corres bien. ¿Y quieto? ¿Cómo eres quieto?', 'Lautaro: ¿Es una invitación?', 'Rengo: Es lucha. Sin rencores y sin costillas rotas. Bueno, sin rencores.'] } },
+      { type: 'waves', solo: true, text: 'Gana la lucha contra Rengo', list: [[['rival', 24, 11, { look: 'rengo', name: 'Rengo', weapon: WEAPONS.punos }]]] },
+      { type: 'talk', solo: false, text: 'Ayuda a Rengo a levantarse', say: { rengo: ['Rengo: ¡JA! ¡Me encantó! ¿Quién te enseñó eso?', 'Lautaro: Un caballo.', 'Rengo: Donde haya más de esto, yo voy.', { join: 'rengo' }] } },
+      {
+        type: 'talk', text: 'Colocolo necesita un consejo',
+        say: { colocolo: ['Colocolo: Orompello y Leucotón lucharon y cayeron juntos. Los dos quieren la celada de plata.', 'Orompello: ¡Es mía!', 'Leucotón: Es de quien se la ganó.', 'Colocolo: Daré un premio a cada uno. Pero solo uno marchará contigo. Elige tú.', { ask: '¿Quién se une a tu grupo?', key: 'rival', opts: [['Orompello', ['Orompello: ¡No te vas a arrepentir!', { join: 'orompello' }], 'orompello'], ['Leucotón', ['Leucotón: Buena decisión. Y sin gritar.', { join: 'leucoton' }], 'leucoton']] }] }
+      },
+      {
+        type: 'talk', solo: true, dark: 'night', text: 'Guacolda te espera junto a la ruka', intro: ['Cae la noche. Según la costumbre, el novio llega a caballo y rapta a la novia.', 'Ella, según la costumbre, finge sorpresa.'],
+        say: { guacolda: ['Guacolda: ¡Oh, no! ¡Un raptor! ¿Quién podrá ayudarme?', 'Lautaro: Finges muy mal.', 'Guacolda: Y tú llegas tarde otra vez.', 'El caballo se los lleva entre los árboles. Detrás quedan las risas, los tambores y las flautas.', { heal: 1 }] }
+      },
+      { type: 'talk', solo: false, zone: 'night', dark: 'night', text: 'Escucha a Puchecalco, al este', say: { puchecalco: ['Puchecalco: Tendrán libertad por un tiempo breve. Las aves de la noche vuelan de día.', 'Puchecalco: La muerte camina a tu lado, Lautaro. Se detiene. Te mira. Espera un amanecer.', { ask: 'Todos callan. ¿Qué respondes?', opts: [['Entonces me apuro', ['Lautaro: Entonces no tengo tiempo que perder.']], ['Que espere sentada', ['Lautaro: Que espere. Tengo cosas que hacer.']]] }, 'Lautaro: Colocolo tiene razón. Hay que llegar al corazón: Santiago. Llevaré solo a seiscientos. Los mejores.'] } }],
+    outro: ['Tucapel no soportó la profecía y levantó la maza contra el adivino. Costó mucho separar a todos.', 'Lautaro: ¡Basta! ¡Si nos rompemos entre nosotros, ellos no tendrán que venir!', 'Al alba seiscientos jóvenes marcharon al norte.']
+  },
+  {
+    name: 'PETEROA', title: 'A las puertas de Santiago', when: 'Río Mataquito, julio de 1556', icon: 'spr:marcos', look: 'hero', weapon: 'lanza', horn: true, zone: 'night', dark: 'night',
+    memo: 'Santiago está cerca. Los aliados, no.',
+    scenes: [
+      {
+        ground: 'winter', solo: true, start: [2, 14], loot: [[25, 14]],
+        map: mk(28, 17, 'TTA', [['F', 13, 8], ['h', 9, 6], ['B', 17, 6], ['B', 9, 11], ['h', 18, 11], ['T', 6, 7], ['T', 6, 8], ['T', 21, 8], ['T', 21, 9], ['o', 13, 12], ['d', 4, 5, 20, 1], ['d', 4, 10, 20, 1], ['d', 11, 3, 1, 11], ['d', 16, 3, 1, 11], ['P', 20, 2, 1, 2]]),
+        patrols: [[6, 10, RIGHT, 4, 20], [18, 5, LEFT, 6, 22], [11, 4, DOWN, 3, 13], [16, 12, UP, 3, 13]],
+        npcs: [['caballo', 'horse', 24, 2]]
+      },
+      {
+        ground: 'winter', start: [5, 8], banner: [3, 8], loot: [[2, 2]],
+        map: mk(32, 17, 'TTA', [['P', 1, 4, 9, 1], ['P', 1, 12, 9, 1], ['P', 9, 4, 1, 3], ['P', 9, 10, 1, 3], ['F', 5, 5], ['m', 12, 2, 6, 4], ['m', 12, 11, 7, 4], ['m', 20, 5, 5, 3], ['m', 14, 8, 3, 1], ['~', 1, 14, 9, 2], ['o', 27, 11], ['T', 27, 3]]),
+        npcs: [
+          ['voz', 'none', 8, 7, ['Al otro lado solo cantan las ranas.'], { in: [1] }],
+          ['promauca', 'promauca', 6, 10, ['Promauca: Mi pueblo quiere la libertad. También quiere seguir vivo.'], { in: [1] }]],
+        guests: [['guerrero', 8, 8], ['guerrero', 8, 10]]
+      },
+      { ground: 'winter', solo: true, zone: 'boss', dark: 'dusk', mounted: true, weapon: null, start: [3, 4], map: ['~~~~~~~~~~~~~~~', 'uuuuuuuuuuuuuuu', 'uuuuuuuuuuuuuuu', 'uuuuuuuuuuuuuuu', 'uuuuuuuuuuuuuuu', 'uuuuuuuuuuuuuuu', 'uuuuuuuuuuuuuuu', 'uuuuuuuuuuuuuuu', '~~~~~~~~~~~~~~~'] }],
+    steps: [
+      { type: 'talk', text: 'Llega al corral, al noreste', intro: ['Seiscientos guerreros llegaron al Mataquito. Pedro de Villagra acampa muy cerca.', 'Lautaro entra solo al campamento enemigo. Quiere contar sus lanzas. Y hacerles una broma.'], say: { caballo: ['Un caballo inquieto. Le quitas la cuerda y le das una palmada.', 'El animal sale al galope entre las tiendas. ¡Gritos! ¡Nos atacan! ¿Dónde? ¡Por todas partes!', 'Lautaro vuelve a su fortín muerto de la risa.'] } },
+      {
+        type: 'talk', scene: 1, text: 'Alguien te llama en la oscuridad', intro: ['Fortín de Peteroa. Antes del alba, una voz conocida llega desde el pantano.'],
+        say: {
+          voz: ['Marcos Veas: ¡Lautaro! Soy yo, Marcos Veas. ¿Te acuerdas del pan que íbamos a comer en paz?', 'Lautaro: Me acuerdo, amigo. ¿Vienes a tenderme una trampa?', 'Marcos Veas: Vengo a pedirte que te vayas. Van a matarlos a todos.', { ask: '¿Qué le respondes?', opts: [['Vete tú, Marcos', ['Lautaro: Vuelve a Santiago. No quiero encontrarte mañana entre los muertos.']], ['Ven con nosotros', ['Marcos Veas: No puedo. Y tú tampoco puedes venir conmigo. Qué tontería es todo esto.']]] }, 'Lautaro: Dile al Gobernador que el río Maule sea la frontera. Ustedes al norte y nosotros al sur. En paz.', 'Lautaro: Y si quiere seguir viviendo aquí, ¡que pague en capas de grana!', 'Marcos Veas: Siempre tuviste sentido del humor. Adiós, amigo.', 'Junto a Marcos se mueve otra sombra. Pedro de Villagra ha estado midiendo tu fortín.'],
+          promauca: ['Promauca: Mi gente prometió hombres y comida, toqui.', 'Lautaro: ¿Y vendrán?', 'El promauca mira el suelo. Eso ya es una respuesta.']
+        }
+      },
+      { type: 'waves', dark: 'dawn', zone: 'battle', text: 'Defiende el estandarte', intro: ['Lautaro: En el barro la armadura pesa el doble. Dejen que entren al pantano.', 'Los enemigos que pisan el pantano se mueven muy lento.'], list: [[['soldado', 28, 6], ['soldado', 29, 8], ['soldado', 28, 10]], [['jinete', 28, 8], ['soldado', 27, 5], ['soldado', 27, 12], ['arcabucero', 26, 8]], [['jinete', 28, 6], ['jinete', 28, 10], ['soldado', 27, 7], ['soldado', 27, 9]], [['capitan', 28, 8, { look: 'pedro', name: 'Pedro de Villagra' }], ['soldado', 27, 6], ['soldado', 27, 10]]], after: ['Vencieron. Pero quedan pocos, llueve sin parar y no llega nadie del Maule.', 'Lautaro espera toda la tarde y media noche. Ni un hombre. Ni un saco de trigo.', 'Lautaro: Nos vamos. Vivos. Otro día será Santiago.', 'Godínez: ¡Ahí están! ¡Que no crucen el río!', 'Lautaro: ¡Al agua! ¡Todos al agua!'] },
+      { type: 'ride', scene: 2, water: true, text: 'Cruza el Maule', sec: 32, kinds: ['rock', 'wood', 'wood', 'barrel'], intro: ['El Maule baja furioso. Esquiva las rocas y los troncos.'] }],
+    outro: ['Uno a uno salieron del agua. En la otra orilla los españoles se quedaron mirando el río.', 'Ñancu: Nadie corre como nosotros.', 'Lautaro: Ni nada como nosotros. Vamos a casa. Pero voy a volver.']
+  },
+  {
+    name: 'LA ALBORADA', title: 'La última alborada', when: 'Mataquito, abril de 1557', icon: 'spr:villagra', look: 'hero', weapon: 'lanza', horn: true, zone: 'sad', ground: 'grass',
+    memo: 'La Cruz del Sur brilla hasta tarde esa noche.',
+    scenes: [
+      {
+        solo: true, dark: 'dusk', start: [14, 11], loot: [[2, 13]], map: mataquito(),
+        npcs: [
+          ['chillican', 'chillican', 7, 8, ['Chillicán: Descansa. Yo hago la primera guardia.']],
+          ['nancu', 'nancu', 19, 6, ['Ñancu: Cuando esto acabe, volvemos a buscar piñones.']],
+          ['tucapel', 'tucapel', 17, 10, ['Tucapel: Si duermo, no me despierten. Si pelean, sí.']],
+          ['guacolda', 'guacolda', 11, 5, ['Guacolda: Ven a dormir. Santiago no se va a mover.']],
+          ['millaray', 'millaray', 9, 12, ['Millaray: En casa el trigo está alto. Esta vez lo van a cosechar.']],
+          ['trewa', 'trewa', 13, 8, ['Trewa duerme con una oreja levantada.']]]
+      },
+      { dark: 'dawn', zone: 'boss', start: [10, 5], map: mataquito(), guests: [['guerrero', 8, 9], ['guerrero', 13, 10], ['guerrero', 15, 6]] }],
+    steps: [
+      {
+        type: 'talk', text: 'Conversa con tus compañeros', intro: ['Tercera marcha hacia Santiago. El campamento descansa junto al Mataquito, entre el cerro y los carrizos.', 'Los espías dicen que Villagra huye. La gente celebra. Tal vez demasiado pronto.'],
+        say: {
+          chillican: ['Chillicán: Te lo debo decir, toqui. Hemos castigado a pueblos que eran hermanos nuestros.', { ask: 'Chillicán te sostiene la mirada.', opts: [['Fue un error', ['Lautaro: Estaba lleno de rabia porque nos dejaron solos. Fue un error, y es mío.', 'Chillicán: Entonces todavía eres el que yo seguí.']], ['No vinieron', ['Lautaro: Los esperé toda la noche, y no vinieron.', 'Chillicán: Lo sé. El miedo también es una herida. No se cura a golpes.']]] }],
+          nancu: ['Ñancu: ¿Te acuerdas de lo que nos daba miedo cuando chicos?', 'Lautaro: Los hombres de metal.', 'Ñancu: Míralos ahora. Ellos duermen con miedo a nosotros. Qué raro es crecer.'],
+          tucapel: ['Tucapel: Nunca te lo dije. Aquella vez te dejé ganar.', 'Lautaro: Mentira.', 'Tucapel: Sí. Es mentira.']
+        }
+      },
+      { type: 'talk', dark: 'night', text: 'Guacolda ha despertado', intro: ['Pasada la medianoche, el viento baja frío de la cordillera.'], say: { guacolda: ['Guacolda: Soñé que caías. Un hombre cubierto de hierro. Lautaro, vámonos de aquí.', 'Lautaro: Yo soñé lo mismo.', 'Se quedan callados. A lo lejos canta el río.', { ask: '¿Qué le dices?', opts: [['Lo que sueño', ['Lautaro: Sueño que estas tribus vivan juntas en sus valles. Sin amo. Riéndose.']], ['Lo que temo', ['Lautaro: No temo morir. Temo que se olviden de por qué peleábamos.']]] }, 'Guacolda: No se van a olvidar. Yo me encargo.', { heal: 1 }] } },
+      { type: 'waves', scene: 1, text: '¡Defiende el campamento!', intro: ['Una trompeta suena en la oscuridad. No es la de Lautaro.', 'Un traidor guió a los españoles por el cerro. Están en todas partes.', 'Lautaro: ¡A las lanzas! ¡Conmigo!'], list: [[['soldado', 24, 7], ['soldado', 25, 5], ['soldado', 23, 9]], [['jinete', 25, 7], ['soldado', 24, 4], ['soldado', 22, 10], ['arcabucero', 24, 8]], [['jinete', 25, 6], ['jinete', 25, 8], ['soldado', 23, 3], ['capitan', 24, 7, { name: 'Juan Godínez' }]]], after: ['Villagra: ¡El muchacho de los caballos de Valdivia! ¡Lo quiero vivo!', 'Lautaro: Míreme bien, Villagra. Vivo es como siempre me va a recordar.'] },
+      { type: 'waves', text: 'Enfrenta a Francisco de Villagra', list: [[['villagra', 23, 7]]] }],
+    outro: ['Villagra retrocede con el yelmo roto. En el oriente, el cielo se aclara.', 'Lautaro levanta la lanza para llamar a los suyos. Entonces, desde la penumbra, vuela una flecha.', 'No la lanzó un español. La lanzó un hombre de su misma tierra, de los que servían al invasor.', 'Lautaro cae frente a su ruka, con la mirada puesta en el amanecer. Tenía poco más de veinte años.', 'Los seiscientos rodearon a su toqui. Ninguno se rindió.', 'Guacolda volvió a la selva y contó la historia. Los que la oyeron la contaron otra vez.', 'Por eso, cada vez que su pueblo se levantó, alguien juró haber visto en la loma la sombra de un joven a caballo.']
+  }
+);
+
+/* ==================== Entrada ==================== */
+const MOVE = { ArrowDown: DOWN, KeyS: DOWN, ArrowUp: UP, KeyW: UP, ArrowLeft: LEFT, KeyA: LEFT, ArrowRight: RIGHT, KeyD: RIGHT };
+const ACTION = { KeyZ: 'attack', Space: 'attack', KeyX: 'ok', Enter: 'ok', NumpadEnter: 'ok', KeyC: 'horn', KeyR: 'restart', KeyM: 'menu', Escape: 'menu', KeyN: 'mute' };
+const input = { held: [], pressed: new Set() };
+function press(code) {
+  initAudio();
+  if (code in MOVE) { if (!input.held.includes(code)) input.held.push(code); input.pressed.add('dir' + MOVE[code]); }
+  else input.pressed.add(ACTION[code]);
+}
+function release(code) { input.held = input.held.filter(c => c !== code); }
+const hit = name => input.pressed.has(name);
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || !(e.code in MOVE || e.code in ACTION)) return;
+  e.preventDefault();
+  if (!e.repeat) press(e.code);
+});
+addEventListener('keyup', e => release(e.code));
+addEventListener('blur', () => { input.held = []; });
+screen.addEventListener('pointerdown', () => { screen.focus(); press('KeyX'); });
+for (const b of document.querySelectorAll('button[data-k]')) {
+  b.addEventListener('pointerdown', e => { e.preventDefault(); press(b.dataset.k); });
+  b.addEventListener('contextmenu', e => e.preventDefault());
+}
+/* Cruceta: se puede deslizar el dedo sin levantarlo */
+const cross = document.getElementById('cross');
+const ARROWS = ['ArrowDown', 'ArrowUp', 'ArrowLeft', 'ArrowRight'];
+let thumb = null;
+function steerCross(e) {
+  const b = cross.getBoundingClientRect(), dx = e.clientX - b.left - b.width / 2, dy = e.clientY - b.top - b.height / 2;
+  const dir = Math.hypot(dx, dy) < b.width * 0.1 ? -1 : Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? RIGHT : LEFT) : (dy > 0 ? DOWN : UP);
+  if (dir >= 0 && input.held[0] !== ARROWS[dir]) { input.held = []; press(ARROWS[dir]); cross.dataset.dir = dir; }
+}
+cross.addEventListener('pointerdown', e => { e.preventDefault(); thumb = e.pointerId; cross.setPointerCapture(thumb); steerCross(e); });
+cross.addEventListener('pointermove', e => { if (e.pointerId === thumb) steerCross(e); });
+for (const ev of ['pointerup', 'pointercancel']) cross.addEventListener(ev, e => { if (e.pointerId === thumb) { thumb = null; input.held = []; delete cross.dataset.dir; } });
+cross.addEventListener('contextmenu', e => e.preventDefault());
+
+/* ==================== Lógica de pantallas ==================== */
+const MENU = () => save.started ? ['Continuar', 'Nueva partida', 'Etapas'] : ['Nueva partida', 'Etapas'];
+const FADE = 20;
+function openSelect() { game.back = game.state === 'STAGE_SELECT' ? 'TITLE' : game.state; game.cursor = game.state === 'TITLE' || game.state === 'VICTORY' ? save.best : game.chapter; game.state = 'STAGE_SELECT'; sfx.ok(); }
+function updateTitle() {
+  const items = MENU(), n = items.length;
+  if (hit('dir0')) { game.menu = (game.menu + 1) % n; sfx.talk(); }
+  if (hit('dir1')) { game.menu = (game.menu + n - 1) % n; sfx.talk(); }
+  if (hit('menu') && save.started) openSelect();
+  else if (hit('ok') || hit('attack')) {
+    sfx.item();
+    const pick = items[game.menu];
+    if (pick === 'Etapas' && save.started) openSelect();
+    else if (pick === 'Continuar') transition(() => openChapter(Math.min(save.at || 0, STORY.length - 1)));
+    else { game.state = 'DIFFICULTY'; game.pick = save.diff; game.toStages = pick === 'Etapas'; }
+  }
+}
+function updateDifficulty() {
+  const n = LEVELS.length;
+  if (hit('dir0')) { game.pick = (game.pick + 1) % n; sfx.talk(); }
+  if (hit('dir1')) { game.pick = (game.pick + n - 1) % n; sfx.talk(); }
+  if (hit('menu') || hit('restart')) { game.state = 'TITLE'; return; }
+  if (!hit('ok') && !hit('attack')) return;
+  Object.assign(save, { diff: game.pick, lvl: 1, xp: 0, active: [], muday: LEVELS[game.pick].muday, rival: 'orompello', started: true, at: 0, best: save.best });
+  store(); sfx.item();
+  transition(() => { if (game.toStages) { game.state = 'TITLE'; openSelect(); } else openChapter(0); });
+}
+function updateSelect() {
+  const c = game.cursor;
+  if (hit('dir3')) game.cursor = (c + 1) % 20;
+  if (hit('dir2')) game.cursor = (c + 19) % 20;
+  if (hit('dir0')) game.cursor = (c + 5) % 20;
+  if (hit('dir1')) game.cursor = (c + 15) % 20;
+  if (game.cursor !== c) sfx.talk();
+  if (hit('menu') || hit('restart')) game.state = game.back;
+  else if (hit('ok') || hit('attack')) { sfx.item(); transition(() => openChapter(game.cursor)); }
+}
+const PAUSE = ['Diario', 'Grupo', 'Bolsa', 'Nivel', 'Sonido', 'Etapas', 'Portada'];
+function openPause() { game.pause = { row: 0, sub: -1 }; game.state = 'MENU'; sfx.ok(); }
+function updatePause() {
+  const m = game.pause, all = team(), inGroup = m.sub >= 0, n = inGroup ? all.length : PAUSE.length, key = inGroup ? 'sub' : 'row';
+  if (hit('dir0')) { m[key] = (m[key] + 1) % n; sfx.talk(); }
+  if (hit('dir1')) { m[key] = (m[key] + n - 1) % n; sfx.talk(); }
+  if (hit('menu') || (inGroup && hit('dir2'))) { if (inGroup) { m.sub = -1; spawnMates(); } else { game.state = 'PLAYING'; game.pause = null; } sfx.ok(); return; }
+  if (!hit('ok') && !hit('attack') && !(hit('dir3') && !inGroup && PAUSE[m.row] === 'Grupo')) return;
+  if (inGroup) {
+    const id = all[m.sub], on = activeMates();
+    if (on.includes(id)) { const rest = on.filter(o => o !== id); save.active = rest.length ? rest : ['ninguno']; sfx.ok(); }
+    else if (on.length < 3) { save.active = [...on, id]; sfx.join(); }
+    else sfx.bad();
+    store();
+    return;
+  }
+  const pick = PAUSE[m.row];
+  if (pick === 'Diario') { game.state = 'PLAYING'; game.pause = null; }
+  else if (pick === 'Grupo') { if (all.length && !cur('solo')) { m.sub = 0; sfx.ok(); } else sfx.bad(); }
+  else if (pick === 'Bolsa') drinkMuday();
+  else if (pick === 'Nivel') { save.diff = (save.diff + 1) % LEVELS.length; store(); sfx.ok(); }
+  else if (pick === 'Sonido') toggleSound();
+  else if (pick === 'Etapas') { openSelect(); }
+  else transition(() => { game.state = 'TITLE'; game.menu = 0; game.pause = null; });
+}
+function toggleSound() { audio.muted = !audio.muted; if (audio.out) audio.out.gain.value = audio.muted ? 0 : 0.35; }
+function update() {
+  game.frame++;
+  if (hit('mute')) toggleSound();
+  if (game.shake > 0) game.shake--;
+  if (game.flash > 0) game.flash--;
+  if (game.fade) { const f = game.fade; if (++f.t === FADE) f.action(); if (f.t >= FADE * 2) game.fade = null; }
+  else if (game.state === 'TITLE') updateTitle();
+  else if (game.state === 'DIFFICULTY') updateDifficulty();
+  else if (game.state === 'STAGE_SELECT') updateSelect();
+  else if (game.state === 'CARD') { if (++game.card > 170 || (game.card > 20 && (hit('ok') || hit('attack')))) transition(() => loadStep(game.chapter, 0)); }
+  else if (game.state === 'MENU') updatePause();
+  else if (game.state === 'PLAYING') { if (hit('menu') && !game.dying && !game.alert) openPause(); else updatePlaying(); }
+  else if (game.state === 'DIALOG') updateDialog();
+  else if (game.state === 'GAMEOVER') { if (hit('menu')) openSelect(); else if (hit('restart') || hit('ok')) transition(() => loadStep(game.chapter, game.check.task, game.check)); }
+  else if (game.frame > 60 && (hit('restart') || hit('ok') || hit('menu'))) transition(() => { game.state = 'TITLE'; game.menu = 0; });
+  updateMusic({ TITLE: 'title', DIFFICULTY: 'title', STAGE_SELECT: 'title', CARD: '', VICTORY: 'sad', GAMEOVER: '' }[game.state] ?? cur('zone'));
+  input.pressed.clear();
+}
+
+/* ==================== Dibujo del mundo ==================== */
+function bubble(ch, x, y, color = '#d82828') {
+  y -= 14 + (game.frame >> 4 & 1);
+  rect(INK, x + 2, y, 12, 11); rect(INK, x + 6, y + 11, 4, 2); rect('#f8f8f8', x + 3, y + 1, 10, 9); rect('#f8f8f8', x + 7, y + 10, 2, 2);
+  text(ch, x + 6, y + 2, color);
+}
+function drawActor(a) {
+  if (a.inv > 0 && (a.inv >> 1) % 2 && a.hp > 0) return;
+  const x = Math.round(a.x), y = Math.round(a.y);
+  if (a.hp <= 0 && a.team === 'hero' && a !== game.player && !a.fixed) {
+    shade(x, y); ctx.save(); ctx.translate(x + 16, y + 4); ctx.rotate(Math.PI / 2);
+    ctx.drawImage(SPR[a.look][a.look === 'trewa' ? RIGHT : DOWN][0], 0, 0); ctx.restore();
+    meter(x + 1, y - 4, 14, a.down / 540, '#f8d048');
+    return;
+  }
+  const lift = a.atk > 0 ? (a.extended ? a.weapon.reach : a.weapon.reach - 8) : 0;
+  shade(x, y, a.mount ? 18 : 12);
+  if (game.rally && a.team === 'hero' && !a.fixed && game.frame & 4) { rect('#f8e048', x, y + 14, 16, 1); rect('#f8e048', x + 2, y + 16, 12, 1); }
+  if (lift && a.dir === UP) paintWeapon(ctx, a.weapon.label, a.dir, x + 8, y + 9, 6 + lift);
+  const f = a.moving ? Math.floor(a.walk / 8) % 2 : 0;
+  if (a.look === 'cannon') { if (a.dir === LEFT) ctx.drawImage(TILE.cannon, x, y); else { ctx.save(); ctx.translate(x, y + 16); ctx.rotate(-Math.PI / 2); ctx.drawImage(TILE.cannon, 0, 0); ctx.restore(); } }
+  else if (a.look === 'dummy') ctx.drawImage(TILE.dummy, x, y);
+  else if (a.look === 'banner') ctx.drawImage(TILE.banner, x, y - 8);
+  else if (a.look === 'puma' || a.look === 'perro' || a.look === 'trewa') ctx.drawImage(SPR[a.look][a.face][f], x, y);
+  else if (a.mount && MOUNT[a.look]) ctx.drawImage(MOUNT[a.look][a.face][f], x - 3, y - 6 - (a.moving ? f : 0));
+  else ctx.drawImage(SPR[a.look][a.dir][f], x, y - 2);
+  if (lift && a.dir !== UP) paintWeapon(ctx, a.weapon.label, a.dir, x + 8, y + 9, 6 + lift);
+  if (a === game.player && cur('camo')) { if (a.hidden) ctx.drawImage(TILE.bush, x, y - 1); else { rect('#48a848', x + 2, y - 3, 3, 3); rect('#88d868', x + 6, y - 4, 4, 3); rect('#308038', x + 11, y - 3, 3, 3); } }
+  if (a === game.player && cur('carry')) ctx.drawImage(TILE.wood, x, y - 11);
+  if (a.team === 'foe' && (a.wind > 0 || a.charging > 0)) { rect(INK, x + 6, y - 9, 4, 8); rect('#f8d048', x + 7, y - 8, 2, 4); rect('#f8d048', x + 7, y - 3, 2, 1); }
+  if (a.team === 'foe' && a.stun > 20) { rect('#f8f048', x + 3 + (game.frame >> 3) % 3 * 4, y - 6, 2, 2); rect('#f8f8f8', x + 11 - (game.frame >> 3) % 3 * 4, y - 4, 2, 2); }
+  if (a.fixed && a.team === 'hero') meter(x - 2, y - 13, 20, a.hp / a.max, '#58c8f0');
+  else if (a.team === 'hero' && a !== game.player && a.hp < a.max) meter(x + 1, y - 7, 14, a.hp / a.max, '#58c8f0');
+  else if (a.team === 'foe' && !a.boss && a.hp < a.max) meter(x + 1, y - 7, 14, a.hp / a.max, '#e84838');
+}
+function drawCone(g) {
+  const n = g.visionLength(), cx = Math.round(g.x) + 8, cy = Math.round(g.y) + 8;
+  for (let i = 0; i < n; i++) bar(ctx, g.dir, cx, cy, 8 + i, 9 + i, 2 * Math.round(8 + (8 + i) * 0.08), i % 8 < 4 ? '#f8e06078' : '#f8e06058');
+}
+const lightLayer = makeCanvas(W, 144);
+const DARK = { night: ['#6070b0', '#8890c0', '#d8c8a8'], dusk: ['#d8a0a0', '#e8b8a0', '#fff0d8'], storm: ['#505c80', '#7884a8', '#b8c0d8'], dawn: ['#a0a0d0', '#c8b8d8', '#f8e0d0'] };
+function drawLight(cx, cy) {
+  const kind = cur('dark');
+  if (!kind) return;
+  const [base, mid, near] = game.flash > 6 ? ['#e0e8ff', '#f0f4ff', '#ffffff'] : DARK[kind], g = lightLayer.g, lights = [];
+  rect(base, 0, 0, W, 144, g);
+  game.map.forEach((row, y) => row.forEach((t, x) => { if (t === 'F' || t === 'f') lights.push([x * T + 8 - cx, y * T + 8 - cy, 40]); }));
+  lights.push([game.player.x + 8 - cx, game.player.y + 8 - cy, kind === 'storm' ? 46 : 28]);
+  for (const [scale, color] of [[1, mid], [0.68, near]]) for (const [x, y, r] of lights) {
+    if (x < -50 || y < -50 || x > W + 50 || y > 200) continue;
+    const rr = Math.round((r + (game.frame >> 3 & 1)) * scale);
+    g.fillStyle = color;
+    for (let i = -rr; i <= rr; i++) { const h = Math.floor(Math.sqrt(rr * rr - i * i)); g.fillRect(Math.round(x) - h, Math.round(y) + i, h * 2, 1); }
+  }
+  ctx.globalCompositeOperation = 'multiply';
+  ctx.drawImage(lightLayer, 0, 0);
+  ctx.globalCompositeOperation = 'source-over';
+}
+function drawFx(f) {
+  const x = Math.round(f.x), y = Math.round(f.y), k = 14 - f.t;
+  if (f.kind === 'num') { const up = Math.min(12, (34 - f.t)); text(f.val, x + 8 - f.val.length * 3, y - 6 - up, f.color, INK); return; }
+  if (f.kind === 'horse') { ctx.drawImage(HORSE.cafe[RIGHT][f.t >> 2 & 1], x + (60 - f.t) * 3, y); return; }
+  if (f.kind === 'bolt') { let bx = x; for (let i = y; i > game.cam.y - 10; i -= 10) { const nx = bx + (i % 20 ? 6 : -6); rect('#f8f8a8', Math.min(bx, nx), i - 10, 7, 3); rect('#ffffff', nx, i - 10, 3, 10); bx = nx; } return; }
+  const c = { hit: ['#f8f8f8', '#f8d048'], smoke: ['#f0f0f0', '#b8b8c0'], splash: ['#e8f8ff', '#68b8f8'] }[f.kind];
+  for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, r = 2 + k * (f.kind === 'smoke' ? 0.5 : 0.9), s = Math.max(1, Math.round((f.kind === 'smoke' ? 5 : 3) - k / 5)); rect(c[i % 2], Math.round(x + 8 + Math.cos(a) * r - s / 2), Math.round(y + 8 + Math.sin(a) * r - s / 2), s, s); }
+}
+function drawNpc(n) {
+  const x = Math.round(n.x), y = Math.round(n.y);
+  if (n.look === 'none') return;
+  shade(x, y);
+  if (n.look === 'horse') ctx.drawImage(HORSE.overo[RIGHT][0], x - 3, y - 1);
+  else if (n.look === 'trewa') ctx.drawImage(SPR.trewa[LEFT][game.frame >> 4 & 1], x, y);
+  else if (SPR[n.look]) ctx.drawImage(SPR[n.look][n.dir][n.moving ? n.walk >> 3 & 1 : 0], x, y - 2);
+  else ctx.drawImage(TILE[n.look], x, y);
+}
+function drawWorld() {
+  const t = step(), s = game.ts, cx = Math.round(game.cam.x), cy = Math.round(game.cam.y);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, HUD, W, PLAY_H); ctx.clip();
+  ctx.translate(0, HUD);
+  if (t.type === 'rhythm') { drawRhythm(s); ctx.restore(); return; }
+  ctx.save();
+  ctx.translate(-cx + (game.shake ? (game.shake % 2 ? 1 : -1) : 0), -cy);
+  const layer = game.layers[(game.frame >> 4) % game.layers.length], off = Math.floor(game.scroll) % W;
+  ctx.drawImage(layer.base, -off, 0);
+  if (game.scroll) ctx.drawImage(layer.base, W - off, 0);
+  game.map.forEach((row, y) => row.forEach((c, x) => { if (c === 'F' || c === 'f') ctx.drawImage(TILE.fire[(game.frame + x * 5) >> 3 & 1], x * T, y * T); }));
+  if (t.type === 'reach') { const [x, y] = t.at, b = game.frame >> 3 & 1; for (let i = 0; i < 2; i++) chevron(DOWN, x * T + 4, y * T - 6 + i * 6 + b, i ? '#d82828' : '#f8f8f8'); rect('#f8f04860', x * T + 1, y * T + 10, 14, 4); }
+  if (s.at) { const c = game.frame >> 3 & 1 ? '#f8d048' : '#d82828'; for (const [a, b] of [[0, 0], [11, 0], [0, 11], [11, 11]]) rect(c, s.at.x + a, s.at.y + b, 5, 5); ctx.drawImage(TILE.banner, s.at.x + 2, s.at.y - 10); meter(s.at.x - 2, s.at.y + 17, 20, s.left / s.full, '#f8d048'); }
+  if (game.bolt) { const r = 18, on = game.bolt.t % 8 < 5; for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12; rect(on ? '#f8f068' : '#f8a030', Math.round(game.bolt.x + Math.cos(a) * r), Math.round(game.bolt.y + Math.sin(a) * r * 0.7), 2, 2); } }
+  for (const i of game.items) { shade(i.x, i.y, 10); ctx.drawImage(TILE[i.kind], Math.round(i.x), Math.round(i.y) - (game.frame >> 4 & 1)); }
+  const things = [...game.npcs.map(n => ({ y: n.y, draw() { drawNpc(n); } })),
+    ...(game.steed ? [{ y: game.steed.y, draw() { shade(game.steed.x, game.steed.y, 18); ctx.drawImage(HORSE.overo[game.steed.face][0], Math.round(game.steed.x) - 3, Math.round(game.steed.y) - 1); } }] : []),
+    ...(s.horses || []).map(h => ({ y: h.y, draw() { shade(h.x, h.y, 18); ctx.drawImage(HORSE[h.coat][h.face][h.moving ? h.walk >> 3 & 1 : 0], Math.round(h.x) - 3, Math.round(h.y) - 1); } })),
+    ...game.hazards.map(h => ({ y: h.y, draw() { const x = Math.round(h.x); if (!t.water) shade(x, h.y, 14); if (h.kind === 'soldado') ctx.drawImage(SPR.soldado[LEFT][game.frame >> 3 & 1], x, h.y - 2); else if (h.kind === 'jinete') ctx.drawImage(MOUNT.soldado[LEFT][game.frame >> 2 & 1], x - 3, h.y - 6); else ctx.drawImage(TILE[h.kind], x, h.y); if (t.water) rect('#e8f8ff', x - 1, h.y + 13, 18, 2); } })),
+    ...game.actors.filter(a => a.team === 'hero' || a.hp > 0 || a.kb).map(a => ({ y: a.y + (a === game.player ? 0.1 : 0), draw() { drawActor(a); if (t.water && a === game.player) { rect('#3890e8', Math.round(a.x) - 3, Math.round(a.y) + 9, 24, 7); rect('#e8f8ff', Math.round(a.x) - 4 + (game.frame >> 3 & 1), Math.round(a.y) + 9, 25, 1); } } }))].sort((a, b) => a.y - b.y);
+  for (const o of things) o.draw();
+  if (!game.scroll) ctx.drawImage(layer.over, 0, 0);
+  for (const o of game.shots) o.draw();
+  for (const f of game.fx) if (f.kind !== 'bolt' && f.kind !== 'num') drawFx(f);
+  ctx.restore();
+  drawLight(cx, cy);
+  ctx.save();
+  ctx.translate(-cx, -cy);
+  for (const a of game.actors) if (a.ai === 'patrol') drawCone(a);
+  for (const f of game.fx) if (f.kind === 'bolt' || f.kind === 'num') drawFx(f);
+  for (const a of game.actors) if (a.spotted && game.alert) bubble('!', Math.round(a.x), Math.max(cy + 16, Math.round(a.y)));
+  if (t.type === 'talk') for (const n of game.npcs) if (s.left.has(n.id)) bubble('!', Math.round(n.x), Math.max(cy + 16, Math.round(n.y) - 2));
+  if (s.horses) for (const h of s.horses) for (let i = 0; i < h.calm; i++) ctx.drawImage(TILE.heart, Math.round(h.x) - 4 + i * 8, Math.round(h.y) - 10);
+  const near = game.state === 'PLAYING' && !game.fade && !game.player.atk ? interactTarget() : null;
+  if (near) bubble('X', Math.round(near.x), Math.max(cy + 16, Math.round(near.y) - 2), '#3858a0');
+  ctx.restore();
+  if (cur('dark') === 'storm') for (let i = 0; i < 70; i++) rect('#a8c8f080', (i * 53 + game.frame * -3 + 9600000) % 244, (i * 37 + game.frame * 7) % 150, 1, 5);
+  drawPointer(cx, cy);
+  const boss = game.actors.find(a => a.boss && a.hp > 0);
+  if (boss && game.state === 'PLAYING') { rect('#182028c0', 50, 126, 140, 15); text(boss.name, 54, 128, '#f8f8f8'); meter(52, 136, 136, boss.hp / boss.max, '#e84838'); }
+  if ('done' in s) { rect('#182028c0', 60, 131, 120, 9); meter(64, 133, 112, s.done, '#f8d048'); }
+  if (game.toast && game.state === 'PLAYING') { const w = game.toast.msg.length * 6 + 11, y = (boss || 'done' in s ? 112 : 126) + Math.max(0, 8 - game.toast.t, game.toast.t - 222) * 2; rect('#182028d0', Math.floor((W - w) / 2), y, w, 13); centerText(game.toast.msg, y + 3, '#f8f8f8'); }
+  ctx.restore();
+}
+/* Flecha en el borde cuando el objetivo queda fuera de la pantalla */
+function drawPointer(cx, cy) {
+  const t = step(), s = game.ts, goals = t.type === 'reach' ? [{ x: t.at[0] * T, y: t.at[1] * T }] : t.type === 'talk' ? game.npcs.filter(n => s.left.has(n.id)) : t.type === 'collect' ? game.items.filter(i => i.goal) : t.type === 'waves' ? foes() : s.at ? [s.at] : s.horses ? s.horses.filter(h => h.calm < 3) : [];
+  if (!goals.length || game.state !== 'PLAYING') return;
+  const g = goals.reduce((a, b) => dist(b, game.player) < dist(a, game.player) ? b : a), x = g.x + 8 - cx, y = g.y + 8 - cy;
+  if (x > 0 && x < W && y > 0 && y < PLAY_H) return;
+  const px = Math.max(8, Math.min(W - 16, x)), py = Math.max(8, Math.min(PLAY_H - 16, y)), dir = x <= 0 ? LEFT : x >= W ? RIGHT : y <= 0 ? UP : DOWN;
+  rect('#182028b0', px - 3, py - 3, 14, 14); chevron(dir, Math.round(px + (DX[dir] ? 2 : 0)), Math.round(py + (DY[dir] ? 2 : 0)), game.frame >> 4 & 1 ? '#f8f048' : '#f8f8f8');
+}
+function drawRhythm(s) {
+  const f = Math.min(1, s.t / s.end), sky = ['#182048', '#283068', '#404088', '#6050a0'], dawn = ['#5898e0', '#90c0e8', '#f8c890', '#f89868'];
+  sky.forEach((c, i) => rect(mix(c, dawn[i], f), 0, i * 17, W, 17));
+  if (f < 0.6) for (let i = 0; i < 30; i++) rect('#f8f8d8', i * 67 % 240, i * 29 % 60, 1, 1);
+  const sy = Math.round(92 - f * 50);
+  for (let i = -11; i <= 11; i++) { const h = Math.floor(Math.sqrt(121 - i * i)); if (sy + i < 68) rect('#f8e080', 190 - h, sy + i, h * 2, 1); }
+  rect(mix('#203050', '#48a848', f), 0, 64, W, 78); rect(mix('#304068', '#88d870', f), 0, 64, W, 2);
+  for (let x = -4; x < 240; x += 17) ctx.drawImage(x % 3 ? TILE.tree : TILE.araucaria, x, 48);
+  ['tucapel', 'colocolo', 'cayumanque', 'guerrero', 'guerrero', 'rengo', 'mujer'].forEach((k, i) => { const x = 14 + i * 33; if (i !== 3) ctx.drawImage(SPR[k][DOWN][0], x, 76 - ((game.frame >> 4) + i & 1)); });
+  const low = s.energy < 3 ? (game.frame >> 1 & 1) : 0, bend = Math.round((8 - s.energy) / 3);
+  ctx.drawImage(SPR.caupolican[DOWN][s.mark ? 1 : 0], 0, 0, 16, 16, 104 + low, 60 + bend, 32, 32);
+  rect(INK, 62 + low, 50 + bend, 116, 14); rect(WOOD[1], 63 + low, 51 + bend, 114, 12); rect(WOOD[2], 63 + low, 52 + bend, 114, 3); rect(WOOD[0], 63 + low, 60 + bend, 114, 3); rect('#f0d0a0', 63 + low, 51 + bend, 5, 12); rect(WOOD[0], 65 + low, 55 + bend, 2, 4);
+  for (let i = 0; i < 7; i++) rect(WOOD[0], 76 + i * 14, 56 + bend + i % 2 * 2, 6, 1);
+  panel(6, 98, 228, 40);
+  text('Fuerza', 14, 104); meter(54, 105, 100, s.energy / 8, s.energy < 3 ? '#e84838' : '#48b858'); text('Alba ' + Math.floor(f * 100) + '%', 166, 104);
+  rect('#d8e0e8', 12, 116, 216, 16);
+  const c = s.mark ? (s.mark.ok ? '#48b858' : '#e84838') : '#3858a0';
+  rect(c, 34, 115, 18, 18); rect('#f8f8f8', 36, 117, 14, 14);
+  for (const n of s.notes) { const x = 43 + (n.at - s.t) * 1.5; if (!n.done && x > 14 && x < 222) chevron(n.dir, Math.round(x) - (DX[n.dir] ? 2 : 4), 120 + (DY[n.dir] ? 2 : 0), '#d82828'); }
+}
+
+/* ==================== Interfaz y pantallas ==================== */
+function drawHud() {
+  const p = game.player;
+  rect('#283850', 0, 0, W, HUD); rect('#6888a8', 0, 0, W, 1); rect('#486888', 1, 1, W - 2, HUD - 3); rect(INK, 0, HUD - 1, W, 1);
+  const slot = (x, w) => { rect('#283850', x, 3, w, 12); rect('#88a8c8', x, 14, w, 1); rect('#f8f8f0', x + 1, 4, w - 2, 10); rect('#d0d8d8', x + 1, 13, w - 2, 1); };
+  slot(3, 67); ctx.drawImage(TILE.heart, 5, 6);
+  const f = p.hp / p.max, c = f > 0.5 ? '#48c050' : f > 0.25 ? '#f0b830' : '#e84838';
+  rect(INK, 14, 6, 40, 6); rect('#a8b0b8', 15, 7, 38, 4); rect(c, 15, 7, Math.ceil(38 * Math.max(0, f)), 4); rect('#ffffff80', 15, 7, Math.ceil(38 * Math.max(0, f)), 1);
+  text(String(p.hp), 57, 5, '#404858');
+  text('N' + save.lvl, 74, 5, '#f8f8f8', '#283850'); rect(INK, 74, 13, 17, 2); rect('#58c8f0', 74, 13, Math.round(17 * save.xp / needXp()), 2);
+  const name = 'ETAPA ' + String(game.chapter + 1).padStart(2, '0') + '/20';
+  text(name, 94 + Math.floor((108 - name.length * 6) / 2), 5, '#f8e080', '#283850');
+  if (cur('horn')) { slot(203, 16); ctx.drawImage(TILE.horn, 0, 3, 14, 10, 204, 4, 14, 10); if (game.hornWait) rect('#182028a0', 204, 4, 14, Math.ceil(10 * game.hornWait / (1100 * D().pace))); }
+  slot(220, 18);
+  if (p.weapon) ctx.drawImage(ICON[p.weapon.label], 0, 0, 18, 14, 221, 2, 16, 14); else text('-', 226, 5, '#a8b0b8');
+}
+const WHO = { Lautaro: 'hero', Valdivia: 'valdivia', Curiñancu: 'curinancu', Machi: 'machi', Colocolo: 'colocolo', Caupolicán: 'caupolican', Cayumanque: 'cayumanque', Guacolda: 'guacolda', 'Marcos Veas': 'marcos', Ñancu: 'nancu', Tucapel: 'tucapel', Chillicán: 'chillican', Millaray: 'millaray', Rengo: 'rengo', Orompello: 'orompello', Leucotón: 'leucoton', Puchecalco: 'puchecalco', Lincoyán: 'chillican', Purén: 'leucoton', Villagra: 'villagra', 'Pedro de Villagra': 'pedro', Godínez: 'capitan', Mensajero: 'cayumanque', Mozo: 'mozo', Fraile: 'fraile', Soldado: 'soldado', Guardia: 'soldado', Artillero: 'arcabucero', Alderete: 'capitan', Dama: 'dama', Niña: 'nino', Niño: 'nino', Anciana: 'machi', Mujer: 'mujer', Pescador: 'aldeano', Leñador: 'guerrero', Guerrero: 'guerrero', Vigía: 'arcabucero', Promauca: 'promauca', Vecino: 'marcos', Capitán: 'capitan', Aldeano: 'aldeano', Bobadilla: 'capitan', Guerrera: 'millaray' };
+function drawDialog() {
+  const d = game.dialog, page = d.pages[d.page], y = 112;
+  let look = page.who === 'Lautaro' && cur('look') === 'paje' ? 'paje' : WHO[page.who];
+  if (page.who === 'Ñancu' && game.chapter === 0) look = 'nino';
+  if (page.who) {
+    const w = page.who.length * 6 + 13, x = look ? 40 : 4;
+    if (look) { panel(4, y - 32, 38, 34); rect('#a8d0e8', 7, y - 29, 32, 28); rect('#c8e4f0', 7, y - 29, 32, 9); ctx.drawImage(SPR[look][DOWN][0], 0, 0, 16, 14, 7, y - 29, 32, 28); }
+    panel(x, y - 15, w, 18); text(page.who, x + 7, y - 10, '#3858a0');
+  }
+  panel(2, y, 236, 46);
+  let left = d.shown;
+  page.lines.forEach((line, i) => { text(line.slice(0, Math.max(0, left)), 11, y + 8 + i * 12, '#404858', '#d0d4d8'); left -= line.length; });
+  if (left < 0) return;
+  if (page.opts) {
+    const w = Math.max(...page.opts.map(o => o[0].length)) * 6 + 24, h = page.opts.length * 12 + 10, x = W - w - 2, top = y - h;
+    panel(x, top, w, h);
+    page.opts.forEach(([label], i) => { text(label, x + 15, top + 6 + i * 12, '#404858', '#d0d4d8'); if (i === d.pick) chevron(RIGHT, x + 7, top + 5 + i * 12, '#d82828'); });
+  } else chevron(DOWN, 224, y + 36 + (game.frame >> 4 & 1), '#e02828');
+}
+function drawTitle() {
+  landscape([[-6, 82], [18, 90], [212, 80]], ['#3868c0', '#4880d0', '#68a0e0', '#90c0f0', '#b8dcf8', '#f8e0b0', '#f8c888'], 78, ['#48a848', '#68c858', '#308038']);
+  bigTitle('LAUTARO', 36, 8, 4, '#f8d040', '#a02020');
+  centerText('JOVEN LIBERTADOR DE ARAUCO', 42, '#f8f8f8', '#203060');
+  rect('#182028a0', 40, 54, 160, 24); rect('#f8d040', 40, 54, 160, 1); rect('#f8d040', 40, 77, 160, 1);
+  centerText('Basado en el libro de', 57, '#f8f0d8'); centerText('FERNANDO ALEGRÍA', 67, '#f8e080');
+  ctx.drawImage(MOUNT.hero[RIGHT][game.frame >> 4 & 1], 0, 0, 22, 22, 50, 96, 44, 44);
+  paintWeapon(ctx, 'lanza', UP, 88, 128, 40);
+  ctx.drawImage(SPR.trewa[RIGHT][game.frame >> 3 & 1], 24, 124);
+  ctx.drawImage(SPR.guacolda[LEFT][0], 0, 0, 16, 16, 100, 104, 32, 32);
+  const items = MENU();
+  panel(140, 112, 98, 12 + items.length * 11);
+  items.forEach((m, i) => { text(m, 154, 118 + i * 11, '#404858', '#d0d4d8'); if (i === game.menu) chevron(RIGHT, 146, 117 + i * 11, '#d82828'); });
+}
+const checker = (a, b) => { for (let y = 0; y < 160; y += 16) for (let x = 0; x < 240; x += 16) rect((x + y) / 16 % 2 ? a : b, x, y, 16, 16); };
+function drawDifficulty() {
+  checker('#386898', '#4078a8');
+  centerText('Elige la dificultad', 6, '#f8f8f8', '#203858');
+  const colors = ['#58c070', '#58a8d8', '#e8c040', '#e88838', '#d84038'];
+  panel(4, 18, 108, 96);
+  LEVELS.forEach((l, i) => {
+    const y = 25 + i * 17, on = i === game.pick;
+    if (on) rect('#d8e8f8', 9, y - 3, 98, 16);
+    rect(INK, 19, y - 1, 12, 12); rect(colors[i], 20, y, 10, 10); text(String(i), 23, y + 1, '#f8f8f8', INK);
+    text(l.name, 36, y + 1, on ? '#a02020' : '#404858');
+    if (on) chevron(RIGHT, 11, y, '#d82828');
+  });
+  panel(116, 18, 120, 96);
+  const l = LEVELS[game.pick], bars = [['Vida rival', l.hp / 1.5], ['Daño', l.dmg / 1.75], ['Rapidez', 0.7 / l.pace], ['Vista', l.see / 1.3]];
+  bars.forEach(([name, f], i) => { text(name, 124, 26 + i * 14, '#404858'); meter(188, 28 + i * 14, 40, f, colors[game.pick]); });
+  text('Muday', 124, 82, '#404858'); for (let i = 0; i < l.muday; i++) ctx.drawImage(TILE.pot, 3, 3, 11, 12, 158 + i * 14, 80, 11, 12);
+  ctx.drawImage(SPR[['nino', 'paje', 'hero', 'tucapel', 'caupolican'][game.pick]][DOWN][game.frame >> 4 & 1], 168, 95);
+  panel(4, 117, 232, 40);
+  l.note.forEach((n, i) => text(n, 13, 124 + i * 11, '#404858', '#d0d4d8'));
+  text('X: empezar   M: volver', 13, 146, '#a05030');
+}
+function drawSelect() {
+  checker('#386898', '#4078a8');
+  centerText('Etapas', 5, '#f8f8f8', '#203858');
+  for (let i = 0; i < 20; i++) {
+    const x = 9 + i % 5 * 45, y = 17 + Math.floor(i / 5) * 24, on = i === game.cursor, c = ['#d8a048', '#48a848', '#c84848', '#7060b0'][Math.floor(i / 5)], [kind, look] = STORY[i].icon.split(':');
+    rect(on ? '#f8d048' : INK, x - (on ? 2 : 1), y - (on ? 2 : 1), on ? 44 : 42, on ? 24 : 22);
+    rect(c, x, y, 40, 20); rect('#ffffff50', x, y, 40, 2); rect('#18202840', x, y + 17, 40, 3);
+    text(String(i + 1).padStart(2, '0'), x + 4, y + 7, '#f8f8f8', INK);
+    const pic = kind === 'spr' ? SPR[look][look === 'puma' || look === 'trewa' || look === 'perro' ? RIGHT : DOWN][0] : kind === 'horse' ? HORSE[look][RIGHT][0] : look === 'fire' ? TILE.fire[0] : TILE[look];
+    const h = Math.min(18, pic.height), w = Math.min(24, pic.width);
+    ctx.drawImage(pic, 0, 0, pic.width, h, x + 28 - Math.floor(w / 2), y + 1 + (pic.width > 24 ? 4 : 0), w, Math.round(h * w / pic.width));
+  }
+  panel(4, 115, 232, 42);
+  text(BLOCKS[Math.floor(game.cursor / 5)], 13, 122, '#3858a0');
+  text(String(game.cursor + 1).padStart(2, '0') + ' ' + STORY[game.cursor].title, 13, 133, '#404858', '#d0d4d8');
+  text('X: jugar   M: volver', 13, 144, '#a05030');
+}
+function drawCard() {
+  const c = chapter(), k = Math.min(1, game.card / 30), [kind, look] = c.icon.split(':');
+  rect('#101828', 0, 0, W, H);
+  rect('#a02020', 0, 46, Math.round(W * k), 1); rect('#a02020', W - Math.round(W * k), 112, Math.round(W * k), 1);
+  centerText(BLOCKS[Math.floor(game.chapter / 5)], 30, '#8898b8');
+  centerText('Etapa ' + (game.chapter + 1), 56, '#f8d040');
+  centerText(c.title, 72, '#f8f8f8', '#283858');
+  const pic = kind === 'spr' ? SPR[look][look === 'puma' || look === 'trewa' || look === 'perro' ? RIGHT : DOWN][0] : kind === 'horse' ? HORSE[look][RIGHT][0] : look === 'fire' ? TILE.fire[game.frame >> 3 & 1] : TILE[look];
+  ctx.drawImage(pic, Math.floor(W / 2 - pic.width / 2), 88);
+  if (c.when) centerText(c.when, 122, '#8898b8');
+  centerText(LEVELS[save.diff].name, 146, '#586888');
+}
+function drawPause() {
+  const m = game.pause, p = game.player, all = team(), on = activeMates();
+  checker('#a84838', '#b05040');
+  panel(3, 3, 78, 154);
+  PAUSE.forEach((name, i) => { text(name, 21, 12 + i * 15, i === m.row ? '#a02020' : '#404858'); if (i === m.row) chevron(RIGHT, 10, 11 + i * 15, m.sub >= 0 ? '#b0b8c0' : '#d82828'); });
+  ctx.drawImage(SPR[p.look][DOWN][game.frame >> 4 & 1], 0, 0, 16, 16, 12, 119, 32, 32);
+  text('N' + save.lvl, 50, 128, '#3858a0'); text(p.hp + '/' + p.max, 46, 140, '#404858');
+  panel(84, 3, 153, 154);
+  const line = (s, y, c = '#404858') => text(s, 92, y, c), body = (s, y, c) => { const l = wrap(s, 23); l.forEach((r, i) => line(r, y + i * 11, c)); return y + l.length * 11 + 4; };
+  const pick = PAUSE[m.row];
+  if (pick === 'Diario') {
+    let y = body((game.chapter + 1) + '. ' + chapter().title, 11, '#a02020');
+    line('Objetivo', y, '#3858a0'); y = body(step().text || 'Aguanta el ritmo', y + 11);
+    line('Recuerdo', y, '#3858a0'); y = body(chapter().memo, y + 11);
+    if (cur('horn')) body('C: tocar el cuerno', 142, '#a05030');
+  } else if (pick === 'Grupo') {
+    line('Compañeros (máx. 3)', 11, '#a02020');
+    if (!all.length) body('Todavía caminas solo. Habla con la gente: alguien querrá acompañarte.', 27);
+    else if (cur('solo')) body('En este momento tu grupo no puede ir contigo.', 27);
+    else {
+      all.forEach((id, i) => { const y = 25 + i * 13; if (m.sub === i) rect('#d8e8f8', 89, y - 2, 143, 12); ctx.drawImage(SPR[MATES[id].look][MATES[id].dog ? RIGHT : DOWN][0], 0, 0, 16, 11, 91, y - 2, 16, 11); text(MATES[id].name, 110, y, on.includes(id) ? '#208040' : '#8890a0'); if (on.includes(id)) text('activo', 192, y, '#208040'); });
+      body(m.sub >= 0 ? MATES[all[m.sub]].skill : 'X: cambiar el grupo', 131, '#a05030');
+    }
+  } else if (pick === 'Bolsa') {
+    line('Bolsa', 11, '#a02020'); ctx.drawImage(TILE.pot, 92, 24); text('Muday x' + save.muday, 114, 29, '#404858');
+    body('Bebida de trigo. Devuelve la mitad de la vida.', 48); body('X: beber', 90, '#a05030');
+  } else if (pick === 'Nivel') {
+    line('Dificultad', 11, '#a02020'); line(save.diff + ' ' + LEVELS[save.diff].name, 27, '#3858a0');
+    let y = 42; for (const n of LEVELS[save.diff].note) y = body(n, y);
+    body('X: cambiar. Rige para los próximos enemigos.', 110, '#a05030');
+  } else if (pick === 'Sonido') { line('Sonido', 11, '#a02020'); line(audio.muted ? 'Apagado' : 'Encendido', 27, '#3858a0'); body('X: cambiar', 90, '#a05030'); }
+  else if (pick === 'Etapas') { line('Etapas', 11, '#a02020'); body('Vuelve a cualquier momento de la historia.', 27); body('X: abrir', 90, '#a05030'); }
+  else { line('Portada', 11, '#a02020'); body('La partida se guarda al empezar cada etapa.', 27); body('X: salir', 90, '#a05030'); }
+}
+function drawVictory() {
+  const f = game.frame, rise = Math.min(1, f / 400);
+  landscape([[-6, 82], [212, 80], [190, 92]], ['#5878c8', '#8890d0', '#c0a0c8', '#f0a8a0', '#f8b880', '#f8d088', '#f8e8a8'], Math.round(104 - rise * 40), ['#48a848', '#88d870', '#308038']);
+  const crew = ['nancu', 'tucapel', 'chillican', 'caupolican', 'guacolda', 'colocolo', 'millaray', 'rengo', save.rival];
+  crew.forEach((k, i) => { const x = 6 + i * 26, y = 122 - ((f >> 4) + i & 1) * 2; if (k !== 'colocolo') paintWeapon(ctx, 'lanza', UP, x + 14, y + 14, 26); ctx.drawImage(SPR[k][DOWN][0], 0, 0, 16, 16, x, y, 24, 24); });
+  ctx.drawImage(SPR.trewa[LEFT][f >> 4 & 1], 196, 142);
+  /* La sombra de Lautaro, a caballo sobre la cordillera */
+  ctx.save(); ctx.globalAlpha = 0.35 + 0.15 * Math.sin(f / 50); ctx.drawImage(MOUNT.hero[RIGHT][0], 0, 0, 22, 22, 142, 38, 66, 66); ctx.restore();
+  if (f > 90) {
+    rect('#182028a0', 30, 14, 180, 40); rect('#f8d040', 30, 14, 180, 1); rect('#f8d040', 30, 53, 180, 1);
+    centerText('Basado en la obra de', 22, '#f8f0d8', INK); centerText('FERNANDO ALEGRÍA', 37, '#f8e080', INK);
+  }
+}
+function drawGameOver() {
+  rect('#201828', 0, 0, W, H);
+  for (let i = 0; i < 5; i++) rect(['#301c30', '#482038', '#702838', '#983830', '#c05030'][i], 0, 60 + i * 9, W, 9);
+  for (let x = 0; x < W; x += 13) ctx.drawImage(TILE.palisade, 0, 0, 16, 16, x, 96 + x * 7 % 9, 13, 40);
+  rect('#181420', 0, 118, W, 42);
+  ctx.drawImage(TILE.fire[game.frame >> 3 & 1], 112, 104);
+  bigTitle('HAS CAÍDO', 67, 22, 2, '#f8d040', '#601020');
+  centerText(game.reason, 46, '#f8f8f8');
+  centerText('X: levantarse aquí mismo', 126, '#f8f8f8'); centerText('M: etapas', 138, '#c0a8b0'); centerText('Dificultad: ' + LEVELS[save.diff].name, 150, '#806878');
+}
+const DRAW = { TITLE: drawTitle, DIFFICULTY: drawDifficulty, STAGE_SELECT: drawSelect, CARD: drawCard, MENU: drawPause, VICTORY: drawVictory, GAMEOVER: drawGameOver };
+function draw() {
+  if (DRAW[game.state]) DRAW[game.state]();
+  else { drawWorld(); drawHud(); if (game.dialog) drawDialog(); }
+  if (game.fade) {
+    const t = game.fade.t, k = t < FADE ? t / FADE : (FADE * 2 - t) / FADE, h = Math.round(k * 80);
+    rect(INK, 0, 0, W, h); rect(INK, 0, H - h, W, h);
+  }
+}
+
+/* ==================== Bucle principal: 60 pasos lógicos por segundo ==================== */
+const STEP = 1000 / 60;
+let last = 0, pending = 0;
+function loop(now) {
+  pending = Math.min(pending + now - last, 100);
+  last = now;
+  while (pending >= STEP - 0.5) { update(); pending -= STEP; }
+  draw();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+</script>
+</body>
+</html>
