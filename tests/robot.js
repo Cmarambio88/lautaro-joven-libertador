@@ -153,7 +153,7 @@ window.Robot = (() => {
     game.fade = null; plan = null; openChapter(ch);
     let low = 1, deaths = 0, alerts = 0, wasAlert = false, prev = '', where = {}, still = 0, spot = [0, 0], muted = audio.ac; audio.ac = null;
     for (let f = 0; f < limit; f++) {
-      if (game.state === 'PLAYING') { low = Math.min(low, game.player.hp / game.player.max); if (!game.dying && !game.alert && !game.fade) think(skill); else hold(null); if (Math.abs(game.player.x - spot[0]) + Math.abs(game.player.y - spot[1]) > 6) { spot = [game.player.x, game.player.y]; still = 0; } else if (++still > 300 && step().type === 'talk' && !game.actors.some(a => a.ai === 'patrol')) { hold(still >> 4 & 3); if (still > 340) still = 0; } where[game.task] = (where[game.task] || 0) + 1; }
+      if (game.state === 'PLAYING') { low = Math.min(low, game.player.hp / game.player.max); if (!game.dying && !game.alert && !game.fade) think(skill); else hold(null); if (Math.abs(game.player.x - spot[0]) + Math.abs(game.player.y - spot[1]) > 6) { spot = [game.player.x, game.player.y]; still = 0; } else if (++still > 300 && ['talk', 'escort'].includes(step().type) && !game.actors.some(a => a.ai === 'patrol')) { hold(still >> 4 & 3); if (still > 340) still = 0; } where[game.task] = (where[game.task] || 0) + 1; }
       else { hold(null); if (f % 3 === 0 && game.state !== 'VICTORY') tap('ok'); }
       if (game.state === 'GAMEOVER' && prev !== 'GAMEOVER') deaths++;
       if (game.alert && !wasAlert) alerts++;
