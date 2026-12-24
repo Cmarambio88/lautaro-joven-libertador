@@ -67,13 +67,15 @@ const ctx = screen.getContext('2d');
 ctx.imageSmoothingEnabled = false;
 
 /* ==================== Utilidades de dibujo ==================== */
-function makeCanvas(w, h) {
+/* Los lienzos de trabajo se leen píxel a píxel; los que solo se muestran quedan en la tarjeta gráfica (live) */
+function makeCanvas(w, h, live = false) {
   const c = document.createElement('canvas');
   c.width = w; c.height = h;
-  c.g = c.getContext('2d');
+  c.g = c.getContext('2d', live ? undefined : { willReadFrequently: true });
   c.g.imageSmoothingEnabled = false;
   return c;
 }
+function freeze(src) { const c = makeCanvas(src.width, src.height, true); c.g.drawImage(src, 0, 0); return c; }
 function rect(c, x, y, w, h, g = ctx) { g.fillStyle = c; g.fillRect(x, y, w, h); }
 function bake(rows, pal) {
   const c = makeCanvas(rows[0].length, rows.length);
@@ -96,50 +98,72 @@ function blob(g, cx, cy, rx, ry, [dark, mid, light], outline = INK) {
 }
 function seeded(seed) { let s = seed * 9301 + 49297; return () => (s = (s * 9301 + 49297) % 233280) / 233280; }
 
-/* ==================== Sprites de personajes: matrices de 16x16 por partes ==================== */
-/* o contorno, h/H pelo, s/S piel, e ojo, b cintillo, t/u/v torso, w cinto, p/q piernas, k calzado, m/M/n yelmo, r/R pluma */
+/* ==================== Sprites de personajes: matrices de 16x24 por partes ==================== */
+/* o contorno, h/H/j pelo, s/S piel, e ojo, b/B cintillo, t/u/v/x torso, w/z adorno, p/q piernas, k/K calzado, m/M/n yelmo, r/R pluma */
+/* Tono de sombra: oscurece girando hacia el violeta, en pasos de 8 como la paleta de 15 bits */
+const q8 = v => Math.max(0, Math.min(248, Math.round(v / 8) * 8));
+const tint = (c, r, g, b) => '#' + [r, g, b].map((f, i) => q8(parseInt(c.slice(1 + i * 2, 3 + i * 2), 16) * f).toString(16).padStart(2, '0')).join('');
+const deep = c => tint(c, 0.62, 0.62, 0.76);
 const HEAD = {
   hair: {
-    down: ['.....oooooo.....', '...ooHHhhhhoo...', '..ohHHhhhhhhho..', '..obbbbbbbbbbo..', '..ohhhhhhhhhho..', '..ohsssssssSho..', '..ohsesssseSho..', '..ohsesssseSho..', '...oSssssssSo...'],
-    up: ['.....oooooo.....', '...ooHHhhhhoo...', '..ohHHhhhhhhho..', '..obbbbbbbbbbo..', '..ohhhhhhhhhho..', '..ohHhhhhhhhho..', '..ohhhhhhhhhho..', '..ohhhhhhhhhho..', '...ohhhhhhhho...'],
-    side: ['.....oooooo.....', '...ooHHhhhhoo...', '..ohHHhhhhhhho..', '..obbbbbbbbbbo..', '..ohhhhhhhhhho..', '..ohhhhsssssso..', '..ohhhsssseSso..', '..ohhhsssseSso..', '...ohSsssssso...']
+    down: ['.....oooooo.....', '...oohhhhhhoo...', '..ojhHHHhhhhjo..', '..ohHHHhhhhhho..', '..ohHhhhhhhhho..', '..obbbbbbbbBBo..', '..ojhhssshhhjo..', '..ojhsssssshjo..', '..ojsessssesjo..', '..ohsessssesho..', '..ohSssssssSho..', '..ohhSSssSShho..'],
+    up: ['.....oooooo.....', '...oohhhhhhoo...', '..ojhHHHhhhhjo..', '..ohHHHhhhhhho..', '..ohHhhhhhhhho..', '..obbbbBBbbBBo..', '..ohhhjbBjhhho..', '..ohHhhbjhhhho..', '..ohHhhhhhhhho..', '..ohhhjhhjhhho..', '..ojhhjhhjhhjo..', '..ojjhhhhhhjjo..'],
+    side: ['.....oooooo.....', '...oohhhhhhoo...', '..ojhHHHhhhhjo..', '..ohHHHhhhhhho..', '..ohHhhhhhhhho..', '..obbbbbbbbbBo..', '..ojhhhhhsssso..', '..ojhhhhssssso..', '..ojhhhsssseso..', '..ojhhhsSsseso..', '..ohhhhsssssSo..', '..ohhjhhSSSoo...']
   },
   helm: {
-    down: ['.......oo.......', '.....oommoo.....', '....ommMMmmo....', '...ommMMMmmno...', '.oommmmmmmmnnoo.', 'oMmmmmmmmmmmmnno', '...osesssseSo...', '...osesssseSo...', '...oShhhhhhSo...'],
-    up: ['.......oo.......', '.....oommoo.....', '....ommMMmmo....', '...ommMMMmmno...', '.oommmmmmmmnnoo.', 'oMmmmmmmmmmmmnno', '...ohhhhhhhho...', '...ohhhhhhhho...', '...oohhhhhhoo...'],
-    side: ['.......oo.......', '.....oommoo.....', '....ommMMmmo....', '...ommMMMmmno...', '.oommmmmmmmnnoo.', 'oMmmmmmmmmmmmnno', '...ohhsssseSo...', '...ohhsssseSo...', '...ohhhhhhhoo...']
+    down: ['......oooo......', '....oommmnoo....', '...ommMMmmnno...', '..ommMMmmmmnno..', '.oommMmmmmmnnoo.', 'oMMmmmmmmmmmnnno', '.oonnnnnnnnnnoo.', '..ohSSSSSSSSho..', '..ohsessssesho..', '..ohsessssesho..', '..ohhSssssShho..', '..oohhhhhhhhoo..'],
+    up: ['......oooo......', '....oommmnoo....', '...ommMMmmnno...', '..ommMMmmmmnno..', '.oommMmmmmmnnoo.', 'oMMmmmmmmmmmnnno', '.oonnnnnnnnnnoo.', '..ohhhhhhhhhho..', '..ohhhhhhhhhho..', '..ohhhhhhhhhho..', '...oShhhhhhSo...', '....oSSSSSSo....'],
+    side: ['......oooo......', '....oommmnoo....', '...ommMMmmnno...', '..ommMMmmmmnno..', '.oommMmmmmmnnoo.', 'oMMmmmmmmmmmnnno', '.oonnnnnnnnnnoo.', '..ohhhhSSSSSSo..', '..ohhhSsssseso..', '..ohhhSsssseso..', '...ohhhSsshhho..', '...oohhhhhhhoo..']
   }
 };
-const PLUME = ['...orRRrrroo....', '..orRRroommoo...'];
+const PLUME = ['......ooooooo...', '....oorRRRrrro..', '...orRRrrroooo..', '...orrrommnno...'];
+/* Torso: quieto, paso izquierdo y paso derecho */
 const TORSO = {
-  front: ['...oovvttttoo...', '..osovttttuoso..', '..oSovttttuoSo..', '...oowwwwwwoo...'],
-  side: ['....oovttuoo....', '....ovtssuto....', '....ovtSSuto....', '....owwwwwwo....']
+  front: [
+    ['...ohvvttuuho...', '..ovtxttttxtuo..', '..ovtxvtttxtuo..', '..osSxwwwwxsSo..', '...ooxttuuxoo...'],
+    ['...ohvvttuuho...', '..ovtxttttxtuo..', '..ovtxvtttxsSo..', '..osSxwwwwxooo..', '...ooxttuuxo....'],
+    ['...ohvvttuuho...', '..ovtxttttxtuo..', '..osSxvtttxtuo..', '..oooxwwwwxsSo..', '....oxttuuxoo...']],
+  side: [
+    ['...ohhvtttuo....', '....ohvtttuo....', '....ovtvtxuo....', '....owwsSwwo....', '....ottttuuo....'],
+    ['...ohhvtttuo....', '....ohvtttuo....', '....vtxtttuo....', '...osSwwwwwo....', '....oottuuuo....'],
+    ['...ohhvtttuo....', '....ohvtttuo....', '....ovttvtxo....', '....owwwwsSo....', '....ottttooo....']],
+  /* Makuñ: manta tejida con guarda escalonada */
+  manta: ['...ohvvttuuho...', '..ovvttttttuuo..', '..ovttttttttuo..', '..oxzxzxxzxzxo..', '..ovttttttttuo..', '..oxzxzxxzxzxo..', '..osoxtxxtxoso..']
 };
 const LEGS = {
-  front: [['...opppooppqo...', '...okko..okko...', '...oooo..oooo...'], ['...opppooppqo...', '...okkoookqo....', '...oooo.ooo.....']],
-  side: [['....oppppqqo....', '.....okkkko.....', '.....oooooo.....'], ['....oppppqqo....', '...okko..okko...', '...oooo..oooo...']],
-  dress: [['..ottttttttuuo..', '..owwwwwwwwwwo..', '....okkookko....'], ['..ottttttttuuo..', '..owwwwwwwwwwo..', '...okkoooko.....']]
+  front: [
+    ['....oppppqqo....', '....oppoopqo....', '....oppoopqo....', '....okkookKo....', '....oooooooo....'],
+    ['....oppppqqo....', '....oppoopqo....', '....oppookKo....', '....okkooooo....', '....oooo........'],
+    ['....oppppqqo....', '....oppoopqo....', '....okkoopqo....', '....ooooookKo...'.slice(0, 16), '........oooo....']],
+  side: [
+    ['....oppppqqo....', '.....oppqqo.....', '.....oppqqo.....', '.....okkkKo.....', '.....oooooo.....'],
+    ['....oppppqqo....', '...oqqo.oppo....', '..okKo...oppo...', '..oooo...okkko..', '.........ooooo..'],
+    ['....oppppqqo....', '...oppo.oqqo....', '..okko...oqqo...', '..oooo...okkKo..', '.........ooooo..']],
+  dress: [
+    ['...ottttttuuo...', '...ovtttttuuo...', '...owwwwwwwwo...', '....okKookKo....', '....oooooooo....'],
+    ['...ottttttuuo...', '...ovtttttuuo...', '...owwwwwwwwo...', '....okKooooo....', '....oooo........'],
+    ['...ottttttuuo...', '...ovtttttuuo...', '...owwwwwwwwo...', '....ooooookKo...'.slice(0, 16), '........oooo....']]
 };
-const SKIN = { s: '#c88858', S: '#a06840', e: INK };
-const PALE = { s: '#f0c098', S: '#d09870', e: INK };
-const BLACK_HAIR = { h: '#303040', H: '#585878' };
+const SKIN = { s: '#d09060', S: '#a06848', e: INK };
+const PALE = { s: '#f0c098', S: '#c88868', e: INK };
+const BLACK_HAIR = { h: '#303048', H: '#586088' };
 const STEEL = { m: '#a8b8c8', M: '#e8f0f8', n: '#7888a0' };
 const LEATHER = { t: '#a06030', u: '#784020', v: '#c88848', w: '#583018' };
 const LOOKS = {
-  paje: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#383848', t: '#e8e0d0', u: '#b8b0a8', v: '#f8f8f0', w: '#785030', p: '#5878a8', q: '#405888', k: '#584038' } },
+  paje: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#c83838', t: '#e8e0c8', u: '#b8a8a0', v: '#f8f8f0', w: '#a04838', p: '#806050', q: '#584048', k: '#584038' } },
   hero: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, ...LEATHER, b: '#d82828', p: '#c8b088', q: '#a08860', k: '#684830' } },
-  guacolda: { head: 'hair', dress: true, braids: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#b8c8d8', t: '#3858a0', u: '#284078', v: '#5880c8', w: '#d84858', p: '#3858a0', q: '#284078', k: '#584038' } },
-  mujer: { head: 'hair', dress: true, braids: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#e8c040', t: '#704080', u: '#502860', v: '#9860a8', w: '#e8c040', p: '#704080', q: '#502860', k: '#584038' } },
+  guacolda: { head: 'hair', dress: true, braids: true, silver: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#b8c8d8', t: '#3858a0', u: '#284078', v: '#5880c8', w: '#d84858', p: '#3858a0', q: '#284078', k: '#584038' } },
+  mujer: { head: 'hair', dress: true, braids: true, silver: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#e8c040', t: '#704080', u: '#502860', v: '#9860a8', w: '#e8c040', p: '#704080', q: '#502860', k: '#584038' } },
   guerrero: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#f0f0e0', t: '#4868a0', u: '#304878', v: '#e8e0c8', w: '#d82828', p: '#806848', q: '#604830', k: '#a06840' } },
   caupolican: { head: 'hair', oneEye: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#e8c040', t: '#c88858', u: '#a06840', v: '#e0a878', w: '#d82828', p: '#784830', q: '#583018', k: '#a06840' } },
   colocolo: { head: 'hair', dress: true, pal: { ...SKIN, h: '#d8d8e0', H: '#ffffff', b: '#d82828', t: '#585060', u: '#403848', v: '#807890', w: '#e8e0c8', p: '#585060', q: '#403848', k: '#a06840' } },
-  curinancu: { head: 'hair', dress: true, pal: { ...SKIN, h: '#888898', H: '#b0b0c0', b: '#e8c040', t: '#a03038', u: '#782028', v: '#c85858', w: '#f0e0b0', p: '#a03038', q: '#782028', k: '#a06840' } },
+  curinancu: { head: 'hair', manta: true, pal: { ...SKIN, h: '#888898', H: '#b0b0c0', b: '#e8c040', t: '#a03038', u: '#782028', v: '#c85858', w: '#f0e0b0', p: '#a03038', q: '#782028', k: '#a06840' } },
   cayumanque: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#48a848', t: '#308038', u: '#206028', v: '#68c858', w: '#e8e0c8', p: '#806848', q: '#604830', k: '#a06840' } },
   mozo: { head: 'hair', pal: { ...PALE, h: '#905828', H: '#b88048', b: '#784820', t: '#a89070', u: '#806848', v: '#c8b090', w: '#584030', p: '#706050', q: '#504438', k: '#383038' } },
   soldado: { head: 'helm', pal: { ...PALE, ...STEEL, h: '#704828', t: '#a8b8c8', u: '#7888a0', v: '#e8f0f8', w: '#784820', p: '#c03838', q: '#902828', k: '#483830' } },
   arcabucero: { head: 'helm', pal: { ...PALE, ...STEEL, h: '#383038', t: '#d8a030', u: '#a87820', v: '#f0c860', w: '#583018', p: '#385890', q: '#284068', k: '#483830' } },
   capitan: { head: 'helm', plume: true, pal: { ...PALE, ...STEEL, h: '#503020', t: '#506888', u: '#384868', v: '#88a0c0', w: '#e8c040', p: '#303848', q: '#202838', k: '#483830', r: '#e8c040', R: '#f8e888' } },
-  valdivia: { head: 'helm', plume: true, cape: '#882048', pal: { ...PALE, m: '#b8c8d8', M: '#f8f8f8', n: '#8898b0', h: '#806040', t: '#b8c8d8', u: '#8898b0', v: '#f8f8f8', w: '#e8c040', p: '#982850', q: '#701838', k: '#584858', r: '#d82850', R: '#f87890' } },
+  valdivia: { head: 'helm', plume: true, cape: '#a83038', pal: { ...PALE, m: '#b8c8d8', M: '#f8f8f8', n: '#8898b0', h: '#806040', t: '#b8c8d8', u: '#8898b0', v: '#f8f8f8', w: '#e8c040', p: '#982850', q: '#701838', k: '#584858', r: '#d82850', R: '#f87890' } },
   villagra: { head: 'helm', plume: true, cape: '#c06018', pal: { ...PALE, m: '#586078', M: '#98a8c0', n: '#383f58', h: '#282028', t: '#586078', u: '#383f58', v: '#98a8c0', w: '#e8c040', p: '#303040', q: '#202030', k: '#303038', r: '#f08028', R: '#f8c060' } },
   nancu: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#48a8d8', t: '#2878a0', u: '#185870', v: '#60b8d8', w: '#e8e0c8', p: '#806848', q: '#604830', k: '#a06840' } },
   tucapel: { head: 'hair', pal: { ...SKIN, h: '#402020', H: '#704040', b: '#f08028', t: '#902818', u: '#681810', v: '#c85030', w: '#e8c040', p: '#403030', q: '#302020', k: '#a06840' } },
@@ -147,10 +171,10 @@ const LOOKS = {
   rengo: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#8048a8', t: '#c88858', u: '#a06840', v: '#e0a878', w: '#8048a8', p: '#503068', q: '#382048', k: '#a06840' } },
   orompello: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#f8f8f0', t: '#d8b030', u: '#a88020', v: '#f8e070', w: '#d82828', p: '#806848', q: '#604830', k: '#a06840' } },
   leucoton: { head: 'hair', pal: { ...SKIN, h: '#383020', H: '#605838', b: '#48a848', t: '#805838', u: '#603c20', v: '#a87850', w: '#e8e0c8', p: '#486830', q: '#304820', k: '#a06840' } },
-  millaray: { head: 'hair', dress: true, braids: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#f8d048', t: '#b83028', u: '#882018', v: '#e06048', w: '#f8d048', p: '#b83028', q: '#882018', k: '#584038' } },
-  machi: { head: 'hair', dress: true, braids: true, pal: { ...SKIN, h: '#b0b0b8', H: '#e0e0e8', b: '#b8c8d8', t: '#283860', u: '#182448', v: '#4860a0', w: '#b8c8d8', p: '#283860', q: '#182448', k: '#584038' } },
+  millaray: { head: 'hair', dress: true, braids: true, silver: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#f8d048', t: '#b83028', u: '#882018', v: '#e06048', w: '#f8d048', p: '#b83028', q: '#882018', k: '#584038' } },
+  machi: { head: 'hair', dress: true, braids: true, silver: true, pal: { ...SKIN, h: '#b0b0b8', H: '#e0e0e8', b: '#b8c8d8', t: '#283860', u: '#182448', v: '#4860a0', w: '#b8c8d8', p: '#283860', q: '#182448', k: '#584038' } },
   puchecalco: { head: 'hair', dress: true, pal: { ...SKIN, h: '#c8c8c0', H: '#f0f0e8', b: '#202028', t: '#302838', u: '#201828', v: '#584860', w: '#a02828', p: '#302838', q: '#201828', k: '#a06840' } },
-  nino: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#e8e0c8', t: '#b89868', u: '#907048', v: '#d8b888', w: '#806040', p: '#907048', q: '#705030', k: '#a06840' } },
+  nino: { head: 'hair', child: true, pal: { ...SKIN, ...BLACK_HAIR, b: '#e8e0c8', t: '#d8b880', u: '#b88860', v: '#f8f0c8', w: '#a83038', p: '#785040', q: '#584038', k: '#a06840' } },
   aldeano: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#a05030', t: '#906040', u: '#684028', v: '#b88860', w: '#e8e0c8', p: '#604838', q: '#483428', k: '#a06840' } },
   promauca: { head: 'hair', pal: { ...SKIN, ...BLACK_HAIR, b: '#78a8a0', t: '#589088', u: '#406860', v: '#88b8b0', w: '#e8c040', p: '#786040', q: '#584428', k: '#a06840' } },
   marcos: { head: 'hair', pal: { ...PALE, h: '#604020', H: '#906838', b: '#604020', t: '#386848', u: '#284c34', v: '#589870', w: '#e8c040', p: '#403848', q: '#302838', k: '#383038' } },
@@ -158,193 +182,590 @@ const LOOKS = {
   dama: { head: 'hair', dress: true, pal: { ...PALE, h: '#703820', H: '#a86038', b: '#703820', t: '#a83860', u: '#782848', v: '#d86890', w: '#f8e8d0', p: '#a83860', q: '#782848', k: '#583038' } },
   pedro: { head: 'helm', plume: true, pal: { ...PALE, ...STEEL, h: '#604028', t: '#785020', u: '#583810', v: '#a87838', w: '#e8c040', p: '#385048', q: '#283830', k: '#483830', r: '#48a848', R: '#88d868' } }
 };
-const HORSE_BODY = [
-  '................oo.o..', '...............ozcoo..', '..............ozcCcco.', '.............ozzcceCco', '............ozzcccCCco', '............ozzccdoooo',
-  '.ooo....oo.ozzcccdo...', 'ozzoccCCCCCcccccdo....', 'ozzoccccccccccccdo....', 'ozo.occcccccccccdo....', '.o..odddddddccccdo....', '....occdoooooodcco....'];
-const HORSE_LEGS = [
-  ['....oco.......oco.....', '....oco.......oco.....', '....oko.......oko.....', '....ooo.......ooo.....'],
-  ['...occo......occo.....', '..oco..........oco....', '.oko............oko...', '.ooo............ooo...']];
 const COATS = {
-  cafe: { c: '#a86838', C: '#c89058', d: '#784420', z: '#403028', k: '#383038' },
-  overo: { c: '#e8e0d0', C: '#ffffff', d: '#b0a090', z: '#704828', k: '#584840', spots: '#a86838' },
-  negro: { c: '#484858', C: '#70708a', d: '#303040', z: '#202030', k: '#282830' }
+  cafe: { c: '#a06848', C: '#c88868', d: '#785040', z: '#382838', k: '#303048' },
+  overo: { c: '#e8e8e0', C: '#f8f8f8', d: '#b8a898', z: '#785040', k: '#584038', spots: '#a06848' },
+  negro: { c: '#505070', C: '#707890', d: '#303048', z: '#182028', k: '#382838' }
 };
-const PUMA = [
-  '................', '................', '................', '................', '................', '................',
-  '............o.o.', '.oo........occco', 'o.o.......ocCeco', 'o..oooooooccccco', 'oocCCCCCCcccccoo', '.occcccccccccoo.', '.ocddddddddcco..', '.oco.oo...oco...', '.oco.......oco..', '.ooo.......ooo..'];
-const FLAME = [
-  '.......yy.......', '......yrry......', '.....yrrry......', '.....yrooryy....', '....yrrOOrrry...', '....yrOOOOrry...', '...yrrOYYOOrry..', '...yrOYYYYOOry..',
-  '...yrOYWWYYOry..', '...yrOYWWWYOry..', '....yrOYWYOry...', '..kkkkkkkkkkkk..', '.kbbbbkbbbbbbbk.', '.kkbbbbbbkbbbkk.', '..kkkkkkkkkkkk..', '................'];
+Object.assign(HEAD, {
+  /* Pelo corto, cuello descubierto */
+  crop: {
+    down: ['.....oooooo.....', '...oohhhhhhoo...', '..ojhHHHhhhhjo..', '..ohHHHhhhhhho..', '..ohHhhhhhhhho..', '..obbbbbbbbBBo..', '..ojhsssssshjo..', '..ojsssssssSjo..', '..oSsesssseSSo..', '..oSsesssseSSo..', '...osssssssSo...', '...ooSSSSSSoo...'],
+    up: ['.....oooooo.....', '...oohhhhhhoo...', '..ojhHHHhhhhjo..', '..ohHHHhhhhhho..', '..ohHhhhhhhhho..', '..obbbbBBbbBBo..', '..ohhhjbBjhhho..', '..ohhhhbjhhhjo..', '..ojhhhhhhhhjo..', '..oSjhhhhhhjSo..', '...oSSSSSSSSo...', '....oSSSSSSo....'],
+    side: ['.....oooooo.....', '...oohhhhhhoo...', '..ojhHHHhhhhjo..', '..ohHHHhhhhhho..', '..ohHhhhhhhhho..', '..obbbbbbbbbBo..', '..ojhhhhhsssso..', '..ojhhhhssssso..', '..ojhSssssseso..', '..oojSssssseso..', '...ooSsssssSo...', '....oSSSSSoo....']
+  },
+  /* Sombrero de fieltro de ala ancha */
+  hat: {
+    down: ['................', '.....oooooo.....', '....oMMmmmno....', '....oMmmmmno....', '....owwwwwwo....', 'ooMMmmmmmmmmnnoo', '.oonnnnnnnnnnoo.', '..ohSSSSSSSSho..', '..ohsessssesho..', '..ohsessssesho..', '..ohssssssssho..', '...ohSSSSSSho...'],
+    up: ['................', '.....oooooo.....', '....oMMmmmno....', '....oMmmmmno....', '....owwwwwwo....', 'ooMMmmmmmmmmnnoo', '.oonnnnnnnnnnoo.', '..ohhhhhhhhhho..', '..ohHhhhhhhhho..', '..ohhhhhhhhhho..', '..ojhhhhhhhhjo..', '...ooSSSSSSoo...'],
+    side: ['................', '.....oooooo.....', '....oMMmmmno....', '....oMmmmmno....', '....owwwwwwo....', 'ooMMmmmmmmmmnnoo', '.oonnnnnnnnnnoo.', '..ohhhSSSSSSSo..', '..ohhhssssseso..', '..ohhSssssseso..', '..ojhSsssssSo...', '...ooSSSSSoo....']
+  },
+  /* Capacete liso, sin ala: tiradores y la celada de Orompello */
+  cap: {
+    down: ['................', '.....oooooo.....', '...oommmmmnoo...', '..oMMMmmmmmnno..', '..oMMmmmmmmnno..', '.oMmmmmmmmmmnno.', '.oonnnnnnnnnnoo.', '..ohSSSSSSSSho..', '..ohsessssesho..', '..ohsessssesho..', '...osssssssSo...', '...ooSSSSSSoo...'],
+    up: ['................', '.....oooooo.....', '...oommmmmnoo...', '..oMMMmmmmmnno..', '..oMMmmmmmmnno..', '.oMmmmmmmmmmnno.', '.oMmmmmmmmmmnno.', '..onnnnnnnnnno..', '..ohhhhhhhhhho..', '..ohhhhhhhhhho..', '...oShhhhhhSo...', '....oSSSSSSo....'],
+    side: ['................', '.....oooooo.....', '...oommmmmnoo...', '..oMMMmmmmmnno..', '..oMMmmmmmmnno..', '.oMmmmmmmmmmnno.', '.oMmmnnnnnnnnoo.', '..onnhSSSSSSSo..', '..ohhSssssseso..', '..ohhSssssseso..', '...ooSsssssSo...', '....oSSSSSoo....']
+  },
+  tonsure: {
+    down: ['.....oooooo.....', '...oossssssoo...', '..ohsssssssSho..', '..ohssssssSSho..', '..ohhhhhhhhhho..', '..ojhhhhhhhhjo..', '..ojssssssssjo..', '..ohssssssssho..', '..oSsesssseSSo..', '..oSsesssseSSo..', '...osssssssSo...', '...ooSSSSSSoo...'],
+    up: ['.....oooooo.....', '...oossssssoo...', '..ohsssssssSho..', '..ohssssssSSho..', '..ohhSSSSSShho..', '..ohhhhhhhhhho..', '..ohHhhhhhhhho..', '..ohhhhhhhhhjo..', '..ojhhhhhhhhjo..', '..oSjhhhhhhjSo..', '...oSSSSSSSSo...', '....oSSSSSSo....'],
+    side: ['.....oooooo.....', '...oossssssoo...', '..ohsssssssSho..', '..ohssssssSSho..', '..ohhhhhhhhhho..', '..ojhhhhhhhhho..', '..ojhhhhssssso..', '..ojhhhsssssso..', '..ojhSssssseso..', '..oojSssssseso..', '...ooSsssssSo...', '....oSSSSSoo....']
+  }
+});
+/* Rasgos que separan las siluetas: tocado, ropa y contextura */
+const FELT = { m: '#785040', M: '#a07850', n: '#584038' }, TRAITS = {
+  hero: { ribbon: true }, guerrero: { head: 'crop' }, caupolican: { big: true, necklace: true }, colocolo: { manta: true, dress: false }, chillican: { head: 'crop', manta: true },
+  cayumanque: { manta: true }, tucapel: { big: true, spiky: true }, rengo: { head: 'crop', big: true, necklace: true }, orompello: { head: 'cap', pal: STEEL }, leucoton: { head: 'crop', quiver: true },
+  nancu: { quiver: true }, fraile: { head: 'tonsure' }, mozo: { head: 'hat', pal: FELT }, marcos: { head: 'hat', pal: { m: '#303048', M: '#586088', n: '#283860' } }, dama: { head: 'crop', bun: true, gown: true },
+  arcabucero: { head: 'cap' }, capitan: { cape: '#283860' }, pedro: { cape: '#286850' }, aldeano: { head: 'crop' }, promauca: { manta: true }, puchecalco: { necklace: true }
+};
+for (const [k, t] of Object.entries(TRAITS)) Object.assign(LOOKS[k], t, { pal: { ...LOOKS[k].pal, ...t.pal } });
 
-const SPR = {}, MOUNT = {}, HORSE = {};
+const SPR = {}, MOUNT = {}, HORSE = {}, BOSS = {};
+/* Cada personaje se dibuja la primera vez que aparece y queda guardado */
+function lazy(set, key, make) {
+  Object.defineProperty(set, key, { enumerable: true, configurable: true, get() { const value = make(); Object.defineProperty(set, key, { value, enumerable: true }); return value; } });
+}
+/* Contorno por fuera de la silueta */
+function rim(src, color = INK) {
+  const { width: w, height: h } = src, c = makeCanvas(w, h), a = src.g.getImageData(0, 0, w, h).data, on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && a[(y * w + x) * 4 + 3] > 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (!on(x, y) && (on(x - 1, y) || on(x + 1, y) || on(x, y - 1) || on(x, y + 1))) rect(color, x, y, 1, 1, c.g);
+  c.g.drawImage(src, 0, 0);
+  return c;
+}
+/* Trazo grueso entre puntos: patas, colas, crines */
+function limb(g, pts, w, color) {
+  for (let i = 1; i < pts.length; i++) {
+    const [a, b] = pts[i - 1], [c, d] = pts[i], n = Math.max(1, Math.abs(c - a), Math.abs(d - b));
+    for (let k = 0; k <= n; k++) rect(color, Math.round(a + (c - a) * k / n - (w - 1) / 2), Math.round(b + (d - b) * k / n - (w - 1) / 2), w, w, g);
+  }
+}
+const lying = src => { const c = makeCanvas(src.height, src.width); c.g.translate(src.height, 0); c.g.rotate(Math.PI / 2); c.g.drawImage(src, 0, 0); return c; };
+/* Cuadros: 0-3 caminar, 4 respirar, 5 parpadear, 6 tomar impulso, 7 golpear, 8 recogerse, 9 dolor, 10 de rodillas, 11 en el suelo */
 function buildCharacter(look) {
-  const { head, pal, plume, dress, braids, oneEye, cape } = look;
-  const part = (view, frame) => {
-    const h = [...HEAD[head][view]];
-    if (plume) { h[0] = PLUME[0]; h[1] = PLUME[1]; }
-    const side = view === 'side';
-    const c = bake(h.concat(TORSO[side ? 'side' : 'front'], LEGS[dress ? 'dress' : side ? 'side' : 'front'][frame]), pal);
-    if (braids) for (const x of side ? [4] : [2, 12]) { rect(INK, x - 1, 8, 4, 5, c.g); rect(pal.h, x, 8, 2, 4, c.g); rect(pal.H, x, 9, 1, 1, c.g); rect(pal.w, x, 11, 2, 1, c.g); }
-    if (oneEye && view === 'down') { rect(pal.S, 10, 6, 1, 2, c.g); rect(INK, 9, 6, 3, 1, c.g); }
-    if (cape && view === 'up') { rect(INK, 3, 9, 10, 6, c.g); rect(cape, 4, 9, 8, 5, c.g); rect('#00000030', 9, 9, 3, 5, c.g); }
-    if (cape && side) { rect(INK, 2, 9, 3, 6, c.g); rect(cape, 3, 9, 2, 5, c.g); }
+  const { head, plume, dress, braids, oneEye, cape, manta, silver, child, big, spiky, bun, gown, necklace, quiver, ribbon } = look, base = look.pal;
+  const pal = { ...base, H: base.H || base.h, j: deep(base.h), B: deep(base.b || base.h), x: deep(base.u), z: base.w, K: deep(base.k) };
+  const part = (view, pose, bob, { blink, act } = {}) => {
+    const c = makeCanvas(16, 24), g = c.g, side = view === 'side', front = view === 'down', hat = [...HEAD[head][view]];
+    const put = (rows, y, x = 0) => g.drawImage(bake(rows, pal), x, y);
+    let torso = [...(manta ? TORSO.manta : TORSO[side ? 'side' : 'front'][pose])], legs = [...LEGS[dress ? 'dress' : side ? 'side' : 'front'][pose]];
+    if (manta && side) torso = torso.map((r, i) => i < 1 ? '...ohhvtttuo....' : r);
+    if (child) { torso.splice(2, 1); legs.splice(1, 1); }
+    if (act === 'kneel') legs = legs.slice(-2);
+    const lost = child ? 2 : 0, top = 2 + lost + bob, waist = 14 + lost + bob;
+    const lean = act === 'hit' ? (side ? 1 : 0) : act === 'wind' || act === 'pain' ? (side ? -1 : 0) : 0, dy = act === 'hit' && !side ? (front ? 1 : -1) : 0;
+    put(legs, 24 - legs.length);
+    if (gown) { rect(INK, 1, 18 + lost, 14, 5, g); rect(pal.t, 2, 18 + lost, 12, 4, g); rect(pal.v, 3, 18 + lost, 2, 4, g); rect(pal.u, 10, 18 + lost, 4, 4, g); rect(pal.w, 2, 21 + lost, 12, 1, g); }
+    if (quiver && !front) { rect(INK, side ? 2 : 9, waist - 3, 4, 8, g); rect('#785040', side ? 3 : 10, waist - 1, 2, 5, g); rect('#e8e8e0', side ? 3 : 10, waist - 2, 2, 1, g); }
+    g.save(); g.translate(lean, dy);
+    if (big) { rect(INK, 1, waist, 14, 5, g); rect(pal.t, 2, waist + 1, 2, 3, g); rect(pal.u, 12, waist + 1, 2, 3, g); }
+    put(torso, waist);
+    if (big && !side) rect(pal.v, 5, waist + 1, 3, 1, g);
+    if (necklace && !side && front) { rect('#e8e8e0', 5, waist, 1, 1, g); rect('#e8e8e0', 10, waist, 1, 1, g); rect('#e8e8e0', 6, waist + 1, 4, 1, g); rect('#c0c8c8', 7, waist + 2, 2, 1, g); }
+    if (cape && view === 'up') { rect(INK, 2, waist, 12, 8, g); rect(cape, 3, waist, 10, 7, g); rect(deep(cape), 9, waist, 4, 7, g); rect(deep(cape), 5, waist + 2, 1, 5, g); }
+    if (cape && side) { const w = pose || act ? 1 : 0; rect(INK, 2 - w, waist, 4 + w, 9, g); rect(cape, 3 - w, waist, 2 + w, 8, g); rect(deep(cape), 4, waist + 2, 1, 6, g); }
+    if (cape && front) { rect(cape, 3, waist, 1, 4, g); rect(deep(cape), 12, waist, 1, 4, g); }
+    if (act === 'hit') {
+      if (side) { rect(INK, 8, waist, 8, 4, g); rect(pal.t, 9, waist + 1, 3, 2, g); rect(pal.s, 12, waist + 1, 3, 2, g); }
+      else if (front) { rect(INK, 4, waist + 2, 8, 4, g); rect(pal.t, 5, waist + 2, 2, 2, g); rect(pal.u, 9, waist + 2, 2, 2, g); rect(pal.s, 6, waist + 3, 4, 2, g); }
+    } else if (act === 'wind') { const x = side ? 1 : 11; rect(INK, x, waist - 1, 4, 4, g); rect(pal.s, x + 1, waist, 2, 2, g); }
+    put(hat, top);
+    if (plume) put(PLUME, top - 2);
+    if (spiky) for (const [x, y, h] of [[4, -1, 2], [7, -2, 3], [10, -1, 2], [1, 3, 2], [14, 3, 2]]) { rect(INK, x - 1, top + y, 3, h + 1, g); rect(pal.h, x, top + y + 1, 1, h + 1, g); }
+    if (bun) { rect(INK, 5, top - 2, 6, 4, g); rect(pal.h, 6, top - 1, 4, 3, g); rect(pal.H, 6, top - 1, 2, 1, g); }
+    if (ribbon && side) { const w = pose; rect(INK, 0, top + 5 + w, 3, 3, g); rect(pal.b, 0, top + 6 + w, 3, 1, g); }
+    if (act === 'hit' && view === 'up') { rect(INK, 10, top + 7, 4, 4, g); rect(pal.s, 11, top + 8, 2, 2, g); }
+    if (braids) for (const x of side ? [4] : [2, 12]) { rect(INK, x - 1, top + 11, 4, 6, g); rect(pal.h, x, top + 11, 2, 5, g); rect(pal.H, x, top + 12, 1, 1, g); rect(pal.j, x + 1, top + 13, 1, 1, g); rect(pal.w, x, top + 15, 2, 1, g); }
+    if (silver && view !== 'up') { for (let x = side ? 9 : 4; x < 12; x += 2) rect('#e8f0f8', x, top + 6, 1, 1, g); if (!side) { rect('#e8f0f8', 6, waist + 1, 4, 1, g); rect('#a8b8c8', 7, waist + 2, 2, 1, g); rect('#e8f0f8', 7, waist + 3, 1, 1, g); } }
+    if (blink && view !== 'up') for (const x of side ? [11] : [5, 10]) { rect(pal.s, x, top + 8, 1, 1, g); rect(act ? INK : pal.S, x - (act && x > 5 ? 1 : 0), top + 9, act ? 2 : 1, 1, g); }
+    if (act === 'pain' && front) rect('#782030', 7, top + 10, 2, 1, g);
+    if (oneEye && front) { rect(INK, 9, top + 8, 3, 1, g); rect(pal.S, 10, top + 9, 1, 1, g); }
+    g.restore();
     return c;
   };
   const s = [];
-  for (const [dir, view] of [[DOWN, 'down'], [UP, 'up'], [RIGHT, 'side']]) s[dir] = [part(view, 0), part(view, 1)];
+  for (const [dir, view] of [[DOWN, 'down'], [UP, 'up'], [RIGHT, 'side']]) {
+    const quiet = part(view, 0, 0), pain = part(view, 0, 1, { act: 'pain', blink: true });
+    s[dir] = [quiet, part(view, 1, 1), quiet, part(view, 2, 1), part(view, 0, 1), part(view, 0, 0, { blink: true }), part(view, 0, 1, { act: 'wind' }), part(view, 1, 0, { act: 'hit' }), part(view, 2, 0), pain, part(view, 0, 4, { act: 'kneel', blink: true }), lying(pain)];
+    for (const c of new Set(s[dir])) snap(c, 15);
+  }
   s[LEFT] = s[RIGHT].map(mirror);
   return s;
 }
-function buildHorse(coat) {
-  const right = HORSE_LEGS.map(l => {
-    const c = bake(HORSE_BODY.concat(l), COATS[coat]);
-    if (COATS[coat].spots) for (const [x, y, w] of [[6, 8, 3], [7, 9, 3], [11, 8, 2], [14, 9, 2], [16, 3, 2]]) rect(COATS[coat].spots, x, y, w, 1, c.g);
-    return c;
+/* Jefes de 24x32: armadura completa, capa y espada en guardia */
+function buildBoss({ pal, cape }) {
+  const S = [deep(pal.n), pal.n, pal.m, pal.m, pal.M], P = { ...pal, H: pal.h, j: deep(pal.h) }, dark = deep(cape);
+  const part = (view, pose, bob, act) => {
+    const c = makeCanvas(24, 32), g = c.g, side = view === 'side', up = view === 'up', y = 13 + bob, step = pose === 1 ? 1 : pose === 2 ? -1 : 0, lean = side ? (act === 'hit' ? 2 : act === 'wind' ? -2 : 0) : 0;
+    const drape = (x0, w0, w1, h) => { for (let i = 0; i < h; i++) { const w = Math.round(w0 + (w1 - w0) * i / h), x = Math.round(x0 - w / 2) - (side ? Math.round(i * 0.25) + Math.abs(step) : 0); rect(cape, x, y + i, w, 1, g); rect(dark, x + Math.round(w * 0.62), y + i, Math.ceil(w * 0.38), 1, g); rect(dark, x + Math.round(w * 0.3), y + i, 1, i > 3 ? 1 : 0, g); } rect(pal.w, Math.round(x0 - w1 / 2) - (side ? Math.round(h * 0.25) + Math.abs(step) : 0), y + h - 1, w1, 1, g); };
+    if (!up) drape(side ? 9 : 12, side ? 8 : 15, side ? 11 : 21, 15);
+    const kneel = act === 'kneel' ? 4 : 0;
+    for (const [x, off] of side ? [[8 - step * 3, Math.max(0, -step)], [12 + step * 3, Math.max(0, step)]] : [[7, Math.max(0, step)], [13, Math.max(0, -step)]]) {
+      const h = 9 - kneel; rect(pal.p, x - 1, 21 + kneel, 6, 4, g); rect(pal.q, x + 2, 21 + kneel, 3, 4, g); rect(pal.k, x, 25 + kneel, 4, h - 4 - off + 2, g); rect(pal.n, x, 25 + kneel, 4, 2, g); rect(deep(pal.k), x + 2, 27 + kneel, 2, Math.max(0, 4 - kneel - off), g); rect(pal.k, side ? x : x - 0, 30 - off, side ? 6 : 4, 2, g);
+    }
+    g.save(); g.translate(lean, act === 'hit' && !side ? (up ? -1 : 1) : 0);
+    clump(g, side ? 11.5 : 12, y + 4.5, side ? 5 : 6.4, 5.4, S, 3, 0.15); rect(pal.n, side ? 12 : 12, y + 2, 1, 6, g);
+    rect(pal.w, side ? 7 : 6, y + 8, side ? 9 : 12, 2, g); rect(deep(pal.w), side ? 12 : 13, y + 8, side ? 4 : 5, 2, g);
+    if (up) drape(12, 14, 20, 15);
+    const arm = (x, yy, h) => { rect(pal.m, x, yy, 3, h, g); rect(pal.n, x + 2, yy, 1, h, g); rect('#e8d0a0', x, yy + h, 3, 2, g); };
+    if (act === 'wind') { arm(side ? 4 : 19, y - 3, 4); arm(side ? 13 : 2, y + 3, 4); }
+    else if (act === 'hit' && side) { rect(pal.m, 13, y + 2, 5, 3, g); rect(pal.n, 13, y + 4, 5, 1, g); rect('#e8d0a0', 18, y + 2, 3, 3, g); }
+    else if (side) arm(10 + step, y + 3, 5); else { arm(3, y + 3 - Math.max(0, step), 5); arm(18, y + 3 - Math.max(0, -step), 5); }
+    for (const x of side ? [11] : [5, 19]) clump(g, x, y + 2.5, 3, 2.8, S, 5, 0.1);
+    if (!act && !side && !up) { limb(g, [[3, y + 9], [1, y + 16]], 2, '#e8e8e0'); rect(pal.w, 1, y + 8, 6, 1, g); }
+    if (act === 'wind') { const x = side ? 5 : 20; limb(g, [[x, y - 5], [x - (side ? 4 : -2), Math.max(1, y - 14)]], 2, '#e8e8e0'); rect(pal.w, x - 2, y - 5, 5, 1, g); }
+    const h = [...HEAD.helm[view]];
+    g.drawImage(bake(h, P), 4, y - 11);
+    for (const [dx, dyy, w] of [[-5, 1, 5], [-7, 2, 6], [-3, -1, 7], [1, 0, 6]]) { rect(pal.r, 12 + dx, Math.max(1, y - 12 + dyy), w, 2, g); rect(pal.R, 12 + dx, Math.max(1, y - 12 + dyy), w - 3, 1, g); }
+    if (!up) { rect('#f8f8f8', side ? 9 : 7, y, side ? 7 : 10, 1, g); rect('#c0c8c8', side ? 10 : 8, y + 1, side ? 5 : 8, 1, g); }
+    g.restore();
+    return snap(rim(c), 15);
+  };
+  const s = [];
+  for (const [dir, view] of [[DOWN, 'down'], [UP, 'up'], [RIGHT, 'side']]) {
+    const quiet = part(view, 0, 0), pain = part(view, 0, 1, 'pain');
+    s[dir] = [quiet, part(view, 1, 1), quiet, part(view, 2, 1), part(view, 0, 1), quiet, part(view, 0, 1, 'wind'), part(view, 1, 0, 'hit'), part(view, 2, 0), pain, part(view, 0, 4, 'kneel'), lying(pain)];
+  }
+  s[LEFT] = s[RIGHT].map(mirror);
+  return s;
+}
+/* Cuadro de caminata, respiración o parpadeo según el momento */
+function stance(set, moving, walk, id = 0) {
+  if (moving) return set[1 + (walk >> 3) & 3];
+  const t = game.frame + Math.round(id) * 37;
+  return set[t % 190 < 7 ? 5 : t % 96 > 60 ? 4 : 0];
+}
+const WHITE = new WeakMap();
+function whitened(c) {
+  if (!WHITE.has(c)) { const w = makeCanvas(c.width, c.height); w.g.drawImage(c, 0, 0); w.g.globalCompositeOperation = 'source-in'; rect('#f8f8f8', 0, 0, c.width, c.height, w.g); WHITE.set(c, w); }
+  return WHITE.get(c);
+}
+/* Caballo de 30x26: 0 quieto, 1-4 galope, 5 quieto moviendo la cola */
+const GALLOP = [
+  [[[6, 15], [5, 20], [6, 25]], [[9, 15], [9, 20], [9, 25]], [[21, 15], [21, 20], [21, 25]], [[18, 15], [18, 20], [18, 25]]],
+  [[[6, 15], [3, 19], [2, 23]], [[8, 15], [6, 20], [4, 24]], [[21, 14], [25, 17], [27, 21]], [[19, 14], [23, 19], [25, 23]]],
+  [[[6, 15], [5, 20], [3, 24]], [[8, 15], [8, 20], [9, 25]], [[21, 15], [23, 20], [23, 25]], [[19, 15], [20, 20], [19, 25]]],
+  [[[6, 15], [9, 19], [12, 23]], [[8, 15], [11, 18], [14, 22]], [[21, 15], [19, 19], [16, 22]], [[19, 15], [17, 19], [14, 24]]],
+  [[[6, 15], [5, 20], [6, 25]], [[8, 15], [9, 20], [10, 25]], [[21, 14], [24, 17], [22, 21]], [[19, 14], [22, 18], [20, 22]]]];
+function horseFrame(coat, f) {
+  const { c: mid, C: light, d: dark, z: hair, k: hoof, spots } = COATS[coat], c = makeCanvas(30, 26), g = c.g, pose = f === 5 ? 0 : f, b = [0, 0, 1, -1, 0][pose], ramp = [dark, dark, mid, mid, light], [bn, bf, fn, ff] = GALLOP[pose];
+  const leg = (pts, color) => { limb(g, pts, 2, color); const [x, y] = pts[2]; rect(hoof, x - 1, y - 2, 3, 2, g); };
+  leg(bf, dark); leg(ff, dark);
+  const sway = [0, -2, -1, 1, 0][pose] + (f === 5 ? 1 : 0);
+  limb(g, pose ? [[4, 9 + b], [2, 9 + b], [1, 11 + b + sway]] : [[4, 9], [2, 11], [2 + (f === 5 ? 2 : 0), 17]], 3, hair);
+  clump(g, 13, 12 + b, 8.5, 4.4, ramp, 1, 0.12); clump(g, 7.5, 11.5 + b, 4.8, 4.8, ramp, 2, 0.12); clump(g, 19.5, 11.5 + b, 4.6, 5, ramp, 3, 0.12);
+  leg(bn, mid); leg(fn, mid);
+  const nod = pose === 1 ? 1 : pose === 3 ? -1 : 0;
+  limb(g, [[20, 10 + b], [23, 5 + b + nod]], 5, mid); limb(g, [[20, 13 + b], [24, 8 + b + nod]], 2, dark);
+  limb(g, [[23, 4 + b + nod], [26, 8 + b + nod]], 4, mid); rect(light, 23, 3 + b + nod, 2, 2, g); rect(dark, 26, 9 + b + nod, 2, 1, g); rect(hoof, 27, 8 + b + nod, 1, 1, g);
+  limb(g, [[21, 2 + b + nod], [17, 8 + b]], 2, hair); if (pose) limb(g, [[19, 4 + b + nod], [16, 5 + b]], 2, hair);
+  rect(mid, 22, 1 + b + nod, 2, 2, g); rect(hair, 24, 2 + b + nod, 1, 2, g);
+  if (spots) for (const [x, y, w, h] of [[7, 9, 4, 3], [9, 11, 3, 3], [15, 10, 4, 2], [21, 7, 2, 3], [5, 13, 2, 2]]) rect(spots, x, y + b, w, h, g);
+  rect(INK, 25, 5 + b + nod, 1, 2, g);
+  return snap(rim(c), 15);
+}
+for (const k in COATS) lazy(HORSE, k, () => { const right = [0, 1, 2, 3, 4, 5].map(f => horseFrame(k, f)); return { [RIGHT]: right, [LEFT]: right.map(mirror) }; });
+for (const k in LOOKS) lazy(SPR, k, () => buildCharacter(LOOKS[k]));
+for (const k of ['valdivia', 'villagra']) lazy(BOSS, k, () => buildBoss(LOOKS[k]));
+/* Jinetes: 0 quieto, 1-4 galope, 5-9 lo mismo golpeando */
+for (const [k, coat] of [['hero', 'overo'], ['paje', 'cafe'], ['soldado', 'cafe'], ['capitan', 'negro'], ['valdivia', 'overo'], ['villagra', 'negro'], ['pedro', 'cafe'], ['tucapel', 'negro']]) lazy(MOUNT, k, () => {
+  const { pal } = LOOKS[k], right = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map(f => {
+    const c = makeCanvas(30, 38), b = [0, 0, 1, -1, 0][f % 5];
+    c.g.drawImage(HORSE[coat][RIGHT][f % 5], 0, 12);
+    rect(INK, 8, 18 + b, 13, 6, c.g); rect('#a83038', 9, 19 + b, 11, 4, c.g); for (let x = 9; x < 20; x += 2) rect('#f0d888', x, 22 + b, 1, 1, c.g);
+    c.g.drawImage(SPR[k][RIGHT][f > 4 ? 7 : 0], 0, 0, 16, 19, 6, 1 + b, 16, 19);
+    rect(INK, 12, 19 + b, 6, 9, c.g); rect(pal.p, 13, 20 + b, 4, 4, c.g); rect(pal.q, 15, 20 + b, 2, 4, c.g); rect(pal.k, 13, 24 + b, 4, 3, c.g); rect(INK, 17, 25 + b, 2, 3, c.g);
+    return snap(c, 15);
   });
   return { [RIGHT]: right, [LEFT]: right.map(mirror) };
+});
+/* Perros y puma de 20x16: 0 quieto, 1-4 trote, 5 cola, 6 sentado, 7 echado, 8 ladrido o mordida */
+const PAWS = [[[5, 15], [7, 15], [13, 15], [15, 15]], [[2, 14], [6, 15], [12, 15], [18, 14]], [[4, 15], [8, 14], [14, 15], [15, 14]], [[7, 15], [4, 14], [11, 14], [14, 15]], [[5, 15], [3, 15], [16, 14], [13, 15]]];
+function beastFrame({ c: mid, C: light, d: dark, e: eye }, cat, f) {
+  const c = makeCanvas(20, 16), g = c.g, ramp = [dark, dark, mid, mid, cat ? light : mid], sit = f === 6, down = f === 7, paws = PAWS[f < 5 ? f : 0], b = f === 1 || f === 3 ? 1 : 0, hy = (down ? 10 : f === 8 ? 4 : 5) + b;
+  if (!sit && !down) for (const i of [1, 2]) limb(g, [[i < 2 ? 6 : 13, 10], paws[i].map((v, j) => j ? v - 1 : v)], 2, dark);
+  const tail = cat ? [[4, 9], [1, 11], [1, 7]] : f === 5 ? [[4, 8], [1, 7], [1, 5]] : [[4, 8], [2, 5], [3, 3]];
+  limb(g, down ? [[4, 12], [1, 13]] : sit ? [[5, 13], [2, 13], [1, f % 2 ? 11 : 12]] : tail.map(([x, y]) => [x, y + b]), 2, mid);
+  if (sit) { clump(g, 7.5, 11.5, 4, 3.4, ramp, 1, 0.1); limb(g, [[8, 10], [13, 7]], 5, mid); limb(g, [[13, 9], [13, 14]], 2, mid); rect(light, 13, 8, 2, 4, g); }
+  else { clump(g, 9, (down ? 12 : 8.5) + b, 5.6, 2.9, ramp, 1, 0.1); clump(g, 13, (down ? 12 : 8) + b, 3, 3, ramp, 2, 0.1); rect(light, 8, (down ? 13 : 10) + b, 5, 1, g); }
+  if (!sit && !down) for (const i of [0, 3]) limb(g, [[i ? 14 : 5, 10], paws[i].map((v, j) => j ? v - 1 : v)], 2, mid);
+  clump(g, 15, hy, 3, 2.8, [dark, mid, mid, mid, light], 3, 0.1);
+  rect(cat ? light : mid, 17, hy, 2, 2, g); rect(light, 16, hy + 1, 2, 1, g); rect(INK, 18, hy, 1, 1, g);
+  if (f === 8) { rect('#a83038', 17, hy + 2, 2, 1, g); rect(mid, 16, hy + 3, 2, 1, g); }
+  if (cat) { rect(mid, 13, hy - 3, 2, 1, g); rect(mid, 16, hy - 3, 1, 1, g); } else { rect(dark, 12, hy - 2, 2, 4, g); rect(dark, 13, hy - 3, 1, 1, g); }
+  rect(down ? dark : eye, 16, hy - 1, 1, 1, g);
+  return snap(rim(c), 15);
 }
-for (const k in COATS) HORSE[k] = buildHorse(k);
-for (const k in LOOKS) SPR[k] = buildCharacter(LOOKS[k]);
-for (const [k, coat] of [['hero', 'overo'], ['paje', 'cafe'], ['soldado', 'cafe'], ['capitan', 'negro'], ['valdivia', 'overo'], ['villagra', 'negro'], ['pedro', 'cafe'], ['tucapel', 'negro']]) {
-  const right = [0, 1].map(f => {
-    const c = makeCanvas(22, 22);
-    c.g.drawImage(HORSE[coat][RIGHT][f], 0, 6);
-    c.g.drawImage(SPR[k][RIGHT][0], 0, 0, 16, 13, 2, 0, 16, 13);
-    rect(INK, 8, 13, 5, 6, c.g); rect(LOOKS[k].pal.p, 9, 13, 3, 4, c.g); rect(LOOKS[k].pal.k, 9, 17, 3, 1, c.g);
-    return c;
-  });
-  MOUNT[k] = { [RIGHT]: right, [LEFT]: right.map(mirror) };
-}
-for (const [name, pal] of [['puma', { c: '#d09858', C: '#f0c890', d: '#a87038', e: INK }], ['trewa', { c: '#806048', C: '#f0e0c0', d: '#584030', e: INK }], ['perro', { c: '#404048', C: '#707080', d: '#282830', e: '#e84020' }]]) {
-  const a = bake(PUMA, pal);
-  const b = makeCanvas(16, 16); b.g.drawImage(a, 0, 0, 16, 13, 0, 0, 16, 13); b.g.drawImage(a, 1, 13, 14, 3, 2, 13, 11, 3);
-  SPR[name] = { [RIGHT]: [a, b], [LEFT]: [mirror(a), mirror(b)] };
+for (const [name, pal] of [['puma', { c: '#c8a870', C: '#f8f0c8', d: '#a07850', e: INK }], ['trewa', { c: '#906030', C: '#f0d888', d: '#584038', e: INK }], ['perro', { c: '#505070', C: '#98a0b0', d: '#303048', e: '#d84028' }]]) lazy(SPR, name, () => {
+  const right = [0, 1, 2, 3, 4, 5, 6, 7, 8].map(f => beastFrame(pal, name === 'puma', f));
+  return { [RIGHT]: right, [LEFT]: right.map(mirror) };
+});
+/* Trewa menea la cola, se sienta y ladra cuando está tranquilo */
+function beastPose(set, look, a, busy = false) {
+  if (a.atk > 0) return set[8];
+  if (busy || a.moving) return set[1 + (a.walk >> 2 & 3)];
+  const t = (game.frame + Math.round(a.hx || a.max || 0) * 7) % 520, wag = game.frame >> 3 & 1 ? 5 : 0;
+  return set[look !== 'trewa' ? (t % 90 < 45 ? 0 : 5) : t < 180 ? wag : t < 400 ? 6 : t < 440 ? (t >> 3 & 1 ? 8 : 0) : wag];
 }
 
 /* ==================== Tiles y objetos ==================== */
 const LEAF = ['#308038', '#48a848', '#88d868'], STONE = ['#707888', '#98a0b0', '#d0d8e0'], WOOD = ['#784820', '#a87040', '#d8a068'];
 const art = (w, h, fn) => { const c = makeCanvas(w, h); fn(c.g); return c; };
 const TILE = {
-  tree: art(18, 21, g => {
-    rect(INK, 6, 14, 6, 7, g); rect('#a07040', 7, 14, 4, 6, g); rect('#704820', 9, 14, 2, 6, g);
-    blob(g, 9, 11, 8.6, 6, LEAF); blob(g, 8.5, 6, 7, 6, LEAF);
-    for (const [x, y] of [[4, 11], [9, 13], [13, 10], [6, 6], [11, 5], [8, 9]]) { rect('#308038', x, y, 2, 1, g); rect('#a8e880', x, y - 1, 1, 1, g); }
-  }),
-  araucaria: art(18, 21, g => {
-    rect(INK, 7, 6, 4, 15, g); rect('#a07850', 8, 6, 2, 14, g);
-    [[9, 12, 5], [9, 8, 8], [9, 4, 6]].forEach(([x, y, r]) => blob(g, x, y, r, 3, ['#205838', '#308050', '#58b070']));
-  }),
-  rock: art(16, 16, g => { blob(g, 8, 9, 7.6, 6.4, STONE); rect('#707888', 6, 9, 4, 1, g); rect('#707888', 9, 10, 1, 2, g); }),
-  bush: art(16, 16, g => { blob(g, 5, 9, 5, 5, LEAF); blob(g, 11, 9, 5, 5, LEAF); blob(g, 8, 11, 6, 4.4, LEAF); rect('#e85868', 5, 8, 1, 1, g); rect('#e85868', 11, 10, 1, 1, g); }),
-  hay: art(16, 16, g => { rect(INK, 0, 2, 16, 13, g); rect('#e8c050', 1, 3, 14, 11, g); rect('#f8e080', 1, 3, 14, 3, g); rect('#b88828', 1, 11, 14, 3, g); rect('#a04828', 4, 3, 1, 11, g); rect('#a04828', 11, 3, 1, 11, g); for (let i = 0; i < 9; i++) rect('#b88828', 2 + i * 5 % 13, 5 + i * 3 % 7, 2, 1, g); }),
-  wall: art(16, 16, g => { rect('#e8dcc0', 0, 0, 16, 16, g); rect('#c86040', 0, 0, 16, 5, g); for (let x = 0; x < 16; x += 4) { rect('#e88860', x, 0, 2, 4, g); rect('#903828', x + 3, 0, 1, 5, g); } rect(INK, 0, 5, 16, 1, g); rect('#c8b898', 0, 6, 16, 2, g); rect('#a89878', 0, 14, 16, 2, g); rect('#d0c4a4', 3, 10, 5, 1, g); rect('#d0c4a4', 10, 12, 4, 1, g); }),
-  palisade: art(16, 16, g => { for (let x = 0; x < 16; x += 4) { rect(INK, x, 1, 4, 15, g); rect(WOOD[1], x + 1, 2, 3, 14, g); rect(WOOD[2], x + 1, 2, 1, 14, g); rect(WOOD[0], x + 3, 3, 1, 13, g); rect(INK, x, 0, 1, 2, g); rect('#f0d0a0', x + 1, 1, 2, 2, g); } rect(INK, 0, 6, 16, 1, g); rect('#c8a878', 0, 7, 16, 1, g); rect(INK, 0, 12, 16, 1, g); }),
-  gate: art(16, 16, g => { rect(INK, 0, 1, 16, 14, g); for (let y = 2; y < 14; y += 4) { rect(WOOD[1], 1, y, 14, 3, g); rect(WOOD[2], 1, y, 14, 1, g); } rect(WOOD[0], 3, 2, 2, 12, g); rect(WOOD[0], 11, 2, 2, 12, g); rect('#d8d8e0', 7, 7, 2, 2, g); }),
-  cliff: art(16, 16, g => { rect('#986840', 0, 0, 16, 16, g); blob(g, 4, 5, 5, 6, ['#805030', '#a87848', '#d0a070'], '#583820'); blob(g, 12, 4, 5, 5, ['#805030', '#a87848', '#d0a070'], '#583820'); blob(g, 8, 11, 7, 5, ['#805030', '#a87848', '#d0a070'], '#583820'); }),
-  ruin: art(16, 16, g => { rect(INK, 1, 4, 14, 11, g); rect('#585058', 2, 5, 12, 9, g); rect('#807078', 2, 5, 12, 2, g); rect(INK, 6, 5, 1, 9, g); rect(INK, 10, 7, 1, 7, g); rect('#e87830', 3, 11, 2, 1, g); rect('#e87830', 8, 9, 1, 1, g); rect(INK, 3, 1, 3, 4, g); rect('#585058', 4, 2, 1, 3, g); }),
-  bridge: art(16, 16, g => { rect(INK, 0, 0, 16, 16, g); for (let x = 0; x < 16; x += 4) { rect(WOOD[1], x, 2, 3, 12, g); rect(WOOD[2], x, 2, 1, 12, g); } rect(WOOD[0], 0, 1, 16, 1, g); rect(WOOD[0], 0, 14, 16, 1, g); }),
-  casa: art(48, 32, g => {
-    rect(INK, 1, 14, 46, 18, g); rect('#f0e8d0', 2, 15, 44, 16, g); rect('#c8b898', 2, 15, 44, 3, g); rect('#b0a080', 2, 29, 44, 2, g);
-    for (let y = 0; y < 16; y++) { const i = Math.max(0, 5 - Math.floor(y / 2)); rect(INK, i, y, 48 - i * 2, 1, g); rect(y % 4 === 3 ? '#883020' : y % 4 === 0 ? '#f09068' : '#d06040', i + 1, y, 46 - i * 2, 1, g); }
-    for (let x = 6; x < 44; x += 4) for (let y = 1; y < 15; y += 4) rect('#a84830', x + (y % 8 > 3 ? 2 : 0), y, 1, 3, g);
-    rect(INK, 0, 16, 48, 1, g); rect(INK, 19, 19, 10, 13, g); rect('#886030', 20, 20, 8, 12, g); rect('#a87840', 20, 20, 3, 12, g); rect('#f8d048', 26, 26, 1, 1, g);
-    for (const x of [6, 34]) { rect(INK, x, 19, 9, 8, g); rect('#5890c8', x + 1, 20, 7, 6, g); rect('#a8d8f8', x + 1, 20, 3, 2, g); rect(INK, x + 4, 20, 1, 6, g); }
-  }),
-  ruka: art(48, 32, g => {
-    for (let y = 0; y < 32; y++) {
-      const half = Math.round(23.5 * Math.sqrt(1 - ((31 - y) / 32) ** 2));
-      for (let x = 24 - half; x < 24 + half; x++) {
-        const edge = x < 25 - half || x > 22 + half || y < 1 || y === 31, slope = (x - 23.5) / Math.max(half, 1);
-        let c = slope < -0.35 ? '#f0d080' : slope > 0.4 ? '#a87838' : '#d8a850';
-        if ((Math.floor(Math.abs(slope) * 9) + y) % 3 === 0) c = slope > 0.4 ? '#805820' : '#b88838';
-        if (y % 8 === 7) c = '#805820';
-        if (x > 17 && x < 30 && y > 14) c = x === 18 || x === 29 || y === 15 ? '#805820' : '#382830';
-        rect(edge ? INK : c, x, y, 1, 1, g);
-      }
-    }
-  }),
-  cannon: art(16, 16, g => { rect(INK, 1, 5, 14, 7, g); rect('#505868', 2, 6, 12, 5, g); rect('#98a0b8', 2, 6, 12, 1, g); rect(INK, 0, 4, 3, 9, g); rect('#788098', 1, 5, 1, 7, g); blob(g, 10, 12, 4, 4, WOOD); rect('#f8d048', 10, 12, 1, 1, g); }),
-  dummy: art(16, 16, g => { rect(INK, 7, 8, 3, 8, g); rect(WOOD[1], 8, 8, 1, 7, g); rect(INK, 1, 7, 14, 4, g); rect('#e8c050', 2, 8, 12, 2, g); blob(g, 8, 9, 4, 5, ['#b88828', '#e8c050', '#f8e080']); blob(g, 8, 3, 4, 3.6, ['#b88828', '#e8c050', '#f8e080']); rect('#d82828', 7, 8, 2, 2, g); }),
-  banner: art(16, 24, g => { rect(INK, 3, 0, 3, 24, g); rect(WOOD[2], 4, 1, 1, 22, g); rect(INK, 5, 2, 11, 11, g); rect('#3858a0', 6, 3, 9, 9, g); rect('#f8f8f0', 10, 4, 1, 7, g); rect('#f8f8f0', 7, 7, 7, 1, g); rect('#f8f8f0', 8, 5, 5, 5, g); rect('#3858a0', 9, 6, 1, 1, g); rect('#3858a0', 11, 6, 1, 1, g); rect('#3858a0', 9, 8, 1, 1, g); rect('#3858a0', 11, 8, 1, 1, g); }),
   berry: art(16, 16, g => { blob(g, 6, 10, 3, 3, ['#481850', '#7a3090', '#c080d8']); blob(g, 10, 11, 3, 3, ['#481850', '#7a3090', '#c080d8']); rect('#308038', 7, 5, 4, 2, g); }),
   arms: art(16, 16, g => { for (let i = 0; i < 12; i++) { rect(INK, 1 + i, 12 - i, 3, 3, g); rect(INK, 12 - i, 12 - i, 3, 3, g); } for (let i = 0; i < 12; i++) { rect('#e8f0f8', 2 + i, 13 - i, 1, 1, g); rect('#c89058', 13 - i, 13 - i, 1, 1, g); } }),
   mazaItem: art(16, 16, g => { for (let i = 0; i < 8; i++) { rect(INK, 1 + i, 12 - i, 3, 3, g); } for (let i = 0; i < 8; i++) rect(WOOD[2], 2 + i, 13 - i, 1, 1, g); blob(g, 11, 5, 4.6, 4.6, WOOD); }),
   arrow: art(16, 16, g => { for (let i = 0; i < 11; i++) rect(INK, 2 + i, 11 - i, 3, 3, g); for (let i = 0; i < 11; i++) rect(i > 7 ? '#d82828' : WOOD[2], 3 + i, 12 - i, 1, 1, g); }),
-  rewe: art(16, 22, g => { rect(INK, 5, 0, 6, 22, g); rect(WOOD[1], 6, 1, 4, 20, g); rect(WOOD[2], 6, 1, 1, 20, g); rect(WOOD[0], 9, 1, 1, 20, g); for (let y = 6; y < 20; y += 4) { rect(INK, 6, y, 4, 1, g); rect('#f0d0a0', 6, y + 1, 4, 1, g); } rect(INK, 7, 2, 1, 1, g); rect(INK, 9, 2, 1, 1, g); rect('#308038', 2, 0, 3, 7, g); rect('#308038', 11, 0, 3, 7, g); rect('#68c858', 2, 0, 1, 7, g); }),
-  barrel: art(16, 16, g => { rect(INK, 3, 2, 10, 13, g); rect(INK, 2, 4, 12, 9, g); rect(WOOD[1], 4, 3, 8, 11, g); rect(WOOD[1], 3, 5, 10, 7, g); rect(WOOD[2], 5, 3, 2, 11, g); rect('#788098', 3, 5, 10, 1, g); rect('#788098', 3, 11, 10, 1, g); }),
-  fountain: art(32, 32, g => { blob(g, 15.5, 18, 15, 12, STONE); blob(g, 15.5, 17, 11, 8, ['#2870c8', '#3890e8', '#a8d8f8']); rect(INK, 13, 5, 6, 13, g); rect('#d0d8e0', 14, 6, 4, 11, g); rect('#a8d8f8', 11, 3, 10, 3, g); rect('#e8f8ff', 14, 1, 4, 3, g); }),
-  boat: art(48, 32, g => { rect(INK, 23, 0, 3, 22, g); rect('#f0e8d0', 9, 3, 13, 14, g); rect('#c8b898', 9, 14, 13, 3, g); rect('#f0e8d0', 27, 5, 12, 12, g); rect('#d82828', 14, 5, 3, 10, g); for (let i = 0; i < 9; i++) { rect(INK, 3 + i, 20 + i, 42 - i * 2, 1, g); rect(i < 2 ? WOOD[2] : i < 6 ? WOOD[1] : WOOD[0], 4 + i, 20 + i, 40 - i * 2, 1, g); } rect('#e8f8ff', 6, 28, 36, 1, g); }),
   pot: art(16, 16, g => { blob(g, 8, 10, 5.4, 5, ['#884020', '#b86030', '#e89858']); rect(INK, 5, 3, 6, 3, g); rect('#e89858', 6, 4, 4, 1, g); rect('#f8f0d0', 4, 9, 8, 1, g); }),
   wood: art(16, 16, g => { for (let i = 0; i < 3; i++) { rect(INK, 1, 3 + i * 4, 14, 5, g); rect(WOOD[1], 2, 4 + i * 4, 12, 3, g); rect(WOOD[2], 2, 4 + i * 4, 12, 1, g); rect('#f0d0a0', 2, 4 + i * 4, 2, 3, g); } rect('#e8e0c8', 7, 3, 2, 13, g); }),
   basket: art(16, 16, g => { blob(g, 8, 10, 6.5, 5, ['#906020', '#c89040', '#f0c870']); blob(g, 6, 6, 2.6, 2.6, ['#803020', '#b85030', '#e88858']); blob(g, 10, 6, 2.6, 2.6, ['#803020', '#b85030', '#e88858']); }),
   horn: art(16, 16, g => { ['................', '...........ooo..', '..........oyYo..', '.........oyyo...', '........oyyo....', '.oo....oyyo.....', 'oYyoooooyo......', 'oyyyyyyyo.......', '.oooooooo.......'].forEach((r, y) => [...r].forEach((p, x) => { if (p !== '.') rect(p === 'o' ? INK : p === 'Y' ? '#fff0b0' : '#e8c040', x, y + 3, 1, 1, g); })); }),
   heart: art(8, 7, g => { ['.oo..oo.', 'orroorro', 'oRrrrrro', 'orrrrrro', '.orrrro.', '..orro..', '...oo...'].forEach((r, y) => [...r].forEach((p, x) => { if (p !== '.') rect(p === 'o' ? INK : p === 'R' ? '#f8a0a0' : '#e83838', x, y, 1, 1, g); })); })
 };
-const fireA = bake(FLAME, { y: '#f8d048', r: '#e84820', o: '#f08028', O: '#f08028', Y: '#f8d048', W: '#fff8d0', k: INK, b: '#885030' });
-TILE.fire = [fireA, mirror(fireA)];
 
+/* ==================== Terreno: ruido, bordes orgánicos y vegetación ==================== */
+const hash = (x, y, s = 0) => { let n = Math.imul(x, 374761393) + Math.imul(y, 668265263) + Math.imul(s, 1274126177) | 0; n = Math.imul(n ^ n >>> 13, 1274126177); return ((n ^ n >>> 16) >>> 0) / 4294967296; };
+function noise(x, y, size, s) {
+  const u = x / size, v = y / size, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j, p = a * a * (3 - 2 * a), q = b * b * (3 - 2 * b);
+  return (hash(i, j, s) * (1 - p) + hash(i + 1, j, s) * p) * (1 - q) + (hash(i, j + 1, s) * (1 - p) + hash(i + 1, j + 1, s) * p) * q;
+}
+/* Copa o piedra: volumen de 5 tonos con textura, luz desde arriba a la izquierda */
+function clump(g, cx, cy, rx, ry, ramp, seed, rough = 0.5) {
+  for (let y = Math.floor(cy - ry); y <= cy + ry; y++) for (let x = Math.floor(cx - rx); x <= cx + rx; x++) {
+    const u = (x - cx) / rx, v = (y - cy) / ry;
+    if (u * u + v * v > 1) continue;
+    const lit = u * 0.55 + v * 0.8 + (noise(x, y, 2, seed) - 0.5) * rough;
+    rect(ramp[lit > 0.68 ? 0 : lit > 0.3 ? 1 : lit > -0.2 ? 2 : lit > -0.62 ? 3 : 4], x, y, 1, 1, g);
+  }
+}
+/* Traza el contorno por dentro de la silueta */
+function outline(c, color = INK) {
+  const { width: w, height: h } = c, a = c.g.getImageData(0, 0, w, h).data, on = (x, y) => x >= 0 && y >= 0 && x < w && y < h && a[(y * w + x) * 4 + 3] > 0;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (on(x, y) && !(on(x - 1, y) && on(x + 1, y) && on(x, y - 1) && on(x, y + 1))) rect(color, x, y, 1, 1, c.g);
+  return c;
+}
+const LEAVES = ['#184840', '#286850', '#409058', '#68b058', '#a0d068'], NEEDLE = ['#184040', '#205848', '#307858', '#58a068', '#98c878'], BARK = ['#584038', '#886048', '#b88860'];
+function leafyTree(seed) {
+  const c = makeCanvas(24, 29), g = c.g, j = i => (hash(i, seed) - 0.5) * 2;
+  rect(BARK[1], 9, 20, 6, 9, g); rect(BARK[2], 10, 20, 2, 8, g); rect(BARK[0], 13, 20, 2, 9, g); rect(BARK[1], 8, 27, 8, 2, g);
+  [[6, 17, 5.6], [18, 17, 5.6], [12, 19, 6], [5, 12, 5], [19, 12, 5], [12, 14, 6.4], [7.5, 7.5, 5.2], [16, 7.5, 5.2], [11.5, 5.4, 5], [12, 10, 5]].forEach(([x, y, r], i) => {
+    clump(g, x + j(i), y + j(i + 20) * 0.6 + 0.8, r + 0.5, r - 0.2, [LEAVES[0], LEAVES[0], LEAVES[0], LEAVES[0], LEAVES[0]], seed + i);
+    const low = i < 3 ? 1 : 0; clump(g, x + j(i) - 0.3, y + j(i + 20) * 0.6 - 0.2, r, r - 0.6, low ? [LEAVES[0], LEAVES[1], LEAVES[1], LEAVES[2], LEAVES[3]] : LEAVES, seed + i, 0.75);
+  });
+  return outline(c);
+}
+function pewen() {
+  const c = makeCanvas(28, 34), g = c.g;
+  rect(BARK[1], 12, 8, 4, 26, g); rect(BARK[2], 12, 8, 1, 26, g); rect(BARK[0], 15, 8, 1, 26, g); rect(BARK[1], 11, 32, 6, 2, g);
+  for (let y = 18; y < 32; y += 3) rect(BARK[0], 12 + y % 2, y, 3, 1, g);
+  /* Quitasol: pisos de ramas gruesas que caen en las puntas, con acículas claras arriba */
+  for (const [ty, r, droop, thick] of [[14, 9, 4, 5], [9, 13, 6, 6], [5, 11, 4, 5], [1, 7, 2, 5]]) for (let dx = -Math.floor(r); dx <= r; dx++) {
+    const y = Math.round(ty + (dx / r) ** 2 * droop), arm = ((dx % 5) + 5) % 5, t = thick - (arm === 0 ? 2 : arm === 4 ? 1 : 0), sun = dx < r * 0.25;
+    for (let k = 0; k < t; k++) rect(NEEDLE[k === 0 ? 1 : k === 1 ? (sun && arm < 3 ? 4 : 3) : k === 2 ? (arm < 3 ? 3 : 2) - (sun ? 0 : 1) : k === t - 1 ? 0 : 1], 14 + dx, y + k, 1, 1, g);
+  }
+  return outline(c);
+}
+const TREES = [1, 2, 3, 4].map(leafyTree);
+Object.assign(TILE, {
+  tree: TREES[0], araucaria: pewen(),
+  rock: bake(['.....oooooo.....', '...oolLLLLloo...', '..olLLLLLlllmo..', '.olLLLLllllmmdo.', '.olLLllllmmmmdo.', 'olllllllmmmmddDo', 'olllmmlmmmmdddDo', 'ommllmmmmmddddDo', 'ommmmmdmmddddDDo', 'odmmmddmmdddDDDo', 'oddmdddddddDDDo.', '.oDdddDDDDDDDoo.', '..ooooooooooo...'], { L: '#e8e8e0', l: '#c0c8c8', m: '#98a0b0', d: '#707890', D: '#505070' }),
+  bush: (() => { const c = makeCanvas(18, 16); [[5, 9, 5], [13, 9, 5], [9, 7, 5.4], [9, 11, 5]].forEach(([x, y, r], i) => { clump(c.g, x, y + 0.6, r, r - 0.4, Array(5).fill(LEAVES[0]), i); clump(c.g, x, y, r - 0.6, r - 1.2, LEAVES, 40 + i, 0.8); }); outline(c); for (const [x, y] of [[4, 8], [10, 5], [13, 10], [8, 11]]) { rect('#d83850', x, y, 2, 2, c.g); rect('#f8a0a0', x, y, 1, 1, c.g); } return c; })(),
+  ruka: (() => {
+    const c = makeCanvas(56, 44), g = c.g, P = ['#604028', '#906030', '#b88840', '#d8b058', '#f0d888'];
+    for (let y = 0; y < 44; y++) {
+      const f = Math.min(1, (y + 1) / 34), half = Math.round(27 * Math.sqrt(1 - (1 - f) ** 2) * (y > 38 ? 1 - (y - 38) * 0.012 : 1));
+      for (let x = 28 - half; x < 28 + half; x++) {
+        const s = (x - 27.5) / 27.5, drop = Math.abs(s) * 5, jag = hash(x >> 1, 3) * 3, band = (y + drop + jag) % 9, strand = hash(x, Math.floor((y + drop) / 9), 5);
+        let k = 3 - (band > 7 ? 2 : band > 5.5 ? 1 : 0) - (s > 0.35 ? 1 : 0) + (s < -0.1 && s > -0.75 && band < 3 ? 1 : 0) - (strand > 0.78 ? 1 : 0);
+        rect(P[Math.max(0, Math.min(4, k))], x, y, 1, 1, g);
+      }
+    }
+    for (const x of [15, 40]) for (let y = 14; y < 43; y++) if (y % 4) rect(P[0], x + (x < 28 ? -1 : 1) * Math.floor((y - 14) / 9), y, 1, 1, g);
+    outline(c);
+    rect(INK, 20, 24, 16, 20, g); rect(BARK[1], 21, 25, 14, 19, g); rect(BARK[2], 21, 25, 14, 1, g); rect(BARK[2], 21, 26, 1, 18, g); rect(INK, 23, 27, 10, 17, g); rect('#382838', 24, 28, 8, 16, g); rect('#583840', 24, 40, 8, 4, g); rect('#785048', 25, 42, 6, 2, g);
+    rect(INK, 24, 2, 8, 3, g); rect('#382838', 25, 3, 6, 1, g);
+    return c;
+  })(),
+  rewe: art(16, 24, g => {
+    for (const [x, s] of [[1, 1], [12, -1]]) { clump(g, x + 1.5, 6, 2.6, 6, LEAVES, 60 + x, 0.9); }
+    rect(INK, 4, 1, 8, 23, g); rect(BARK[1], 5, 2, 6, 21, g); rect(BARK[2], 5, 2, 2, 21, g); rect(BARK[0], 10, 2, 1, 21, g);
+    rect('#e8c898', 6, 2, 3, 1, g); rect(INK, 6, 5, 1, 1, g); rect(INK, 9, 5, 1, 1, g); rect(BARK[0], 7, 6, 2, 2, g); rect(INK, 6, 9, 4, 1, g);
+    for (let y = 12; y < 22; y += 4) { rect(INK, 5, y, 6, 1, g); rect('#e8c898', 5, y + 1, 5, 1, g); rect(BARK[0], 5, y + 3, 6, 1, g); }
+  }),
+  ruin: art(18, 20, g => {
+    rect(INK, 1, 7, 16, 13, g); rect('#483840', 2, 8, 14, 11, g);
+    for (const [x, y, h] of [[2, 2, 16], [6, 6, 12], [10, 0, 18], [14, 5, 13]]) { rect(INK, x - 1, y, 4, h + 2, g); rect('#604850', x, y + 1, 2, h, g); rect('#887078', x, y + 1, 1, h - 3, g); rect('#302830', x, y + 6, 2, 1, g); }
+    for (const [x, y] of [[3, 17], [7, 15], [12, 18], [15, 16], [8, 18]]) { rect('#e05028', x, y, 2, 1, g); rect('#f8b840', x, y, 1, 1, g); }
+  })
+});
+/* Fuego de 4 cuadros sobre leños y piedras */
+TILE.fire = [0, 1, 2, 3].map(f => {
+  const c = makeCanvas(16, 20), g = c.g, tall = [0, 0, 3, 6, 8, 11, 14, 15, 13, 12, 9, 6, 3, 0, 0, 0];
+  for (const x of [1, 5, 9, 13]) { rect(INK, x - 1, 15, 5, 5, g); rect('#707890', x, 16, 3, 3, g); rect('#c0c8c8', x, 16, 2, 1, g); }
+  rect(INK, 2, 14, 12, 4, g); rect(BARK[1], 3, 15, 10, 2, g); rect(BARK[2], 3, 15, 4, 1, g); rect('#f8b840', 7, 16, 3, 1, g);
+  for (let x = 2; x < 14; x++) {
+    const h = Math.max(0, tall[x] + Math.round(Math.sin(x * 1.9 + f * 1.571) * 2.4));
+    for (let k = 0; k < h; k++) { const r = k / Math.max(1, h), m = Math.abs(x - 7.5) / 6 + r * 0.75; rect(m < 0.32 ? '#f8f8d8' : m < 0.6 ? '#f8d848' : m < 0.88 ? '#f09030' : '#d84028', x, 15 - k, 1, 1, g); }
+  }
+  for (const [x, y] of [[3, 5], [12, 3], [5, 1], [10, 6]]) if (hash(x, f) > 0.45) rect('#f8b840', x, (y + 8 - f * 2) % 8, 1, 1, g);
+  return c;
+});
+
+/* ==================== Construcciones y objetos grandes ==================== */
+const CLAY = ['#785040', '#a06848', '#c86840', '#f0c098'], PLANK = ['#584038', '#785040', '#906030', '#a07850', '#b88860'], STRAW = ['#906030', '#c89838', '#d8b058', '#f0d888', '#f8f0c8'], ROCKY = ['#505070', '#707890', '#98a0b0', '#b8b8b8', '#e8e8e0'];
+/* Teja colonial en hileras de 4 píxeles; "side" gira las hileras para muros verticales */
+function tiles(g, x, y, side) {
+  const u = side ? y : x, v = side ? x : y, row = v >> 2, q = ((u + row * 2) % 4 + 4) % 4, r = v & 3;
+  return r === 3 ? CLAY[0] : q === 3 ? CLAY[1] : q === 0 && r < 2 ? CLAY[3] : hash(u >> 2, row, 9) > 0.82 ? CLAY[1] : CLAY[2];
+}
+function plaster(g, x, y, w, h, seed) {
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const n = noise(x + i, y + j, 6, seed); rect(i > w * 0.86 ? '#d8b880' : n < 0.2 ? '#e8d0a0' : '#f8f0c8', x + i, y + j, 1, 1, g); }
+}
+function footing(g, x, y, w) { for (let i = 0; i < w; i++) { const b = Math.floor((i + 2) / 6); rect((i + 2) % 6 === 5 ? '#786868' : hash(b, x) > 0.5 ? '#a89888' : '#b8a898', x + i, y, 1, 3, g); } rect('#786868', x, y + 2, w, 1, g); }
+function house(kind) {
+  const c = makeCanvas(56, 50), g = c.g;
+  rect(INK, 3, 24, 50, 26, g); plaster(g, 4, 26, 48, 21, kind); footing(g, 4, 46, 48); rect('#b8a898', 4, 28, 48, 2, g); rect('#988880', 4, 28, 48, 1, g);
+  for (let y = 0; y < 28; y++) { const i = Math.round(Math.max(0, 9 - y * 0.36)); for (let x = i; x < 56 - i; x++) rect(y < 2 ? (x % 6 === 5 ? CLAY[1] : CLAY[3]) : y > 25 ? CLAY[0] : tiles(g, x, y - 2), x, y, 1, 1, g); }
+  const door = kind ? 10 : 22;
+  rect(INK, door - 1, 31, 13, 19, g); rect(PLANK[0], door, 32, 11, 18, g); for (let x = 0; x < 9; x++) rect(x % 3 === 2 ? PLANK[1] : x % 3 ? PLANK[2] : PLANK[3], door + 1, 33, 9 - x, 17, g);
+  rect(PLANK[4], door, 32, 11, 1, g); rect('#d8b058', door + 8, 41, 1, 2, g); rect(PLANK[0], door + 1, 38, 9, 1, g); rect('#a89888', door - 1, 48, 13, 2, g);
+  for (const x of kind ? [28, 41] : [8, 39]) { rect(INK, x, 32, 9, 9, g); rect(PLANK[1], x + 1, 33, 7, 7, g); rect('#283860', x + 2, 34, 5, 5, g); rect('#4890d8', x + 2, 34, 2, 2, g); rect(PLANK[4], x + 4, 34, 1, 5, g); rect(PLANK[4], x + 2, 36, 5, 1, g); rect(INK, x - 1, 41, 11, 2, g); rect(PLANK[3], x, 41, 9, 1, g); if (kind) for (let i = 0; i < 4; i++) { rect('#409058', x + i * 2 + 1, 40, 2, 1, g); rect('#d84028', x + i * 2 + 1, 39, 1, 1, g); } }
+  return outline(c);
+}
+/* Muro blanco con teja: "south" indica que el muro sigue hacia abajo */
+function wallTile(south, west, east, seed) {
+  const c = makeCanvas(16, 22), g = c.g;
+  if (south) { for (let y = 0; y < 22; y++) for (let x = 0; x < 16; x++) rect(x < 8 ? tiles(g, 7 - x, y, true) : tiles(g, x - 8, y, true) === CLAY[3] ? CLAY[2] : x > 13 ? CLAY[0] : CLAY[1 + (y % 4 < 3 && x < 11 ? 1 : 0)], x, y, 1, 1, g); rect(CLAY[3], 7, 0, 2, 22, g); for (let y = 3; y < 22; y += 4) rect(CLAY[1], 7, y, 2, 1, g); }
+  else { plaster(g, 0, 8, 16, 11, seed); footing(g, 0, 19, 16); rect('#988880', 0, 9, 16, 1, g); rect('#b8a898', 0, 10, 16, 1, g); for (let y = 0; y < 8; y++) for (let x = 0; x < 16; x++) rect(y === 0 ? CLAY[3] : tiles(g, x, y - 1), x, y, 1, 1, g); rect(INK, 0, 8, 16, 1, g); if (seed % 3 === 0) { rect('#c88868', 4, 13, 5, 3, g); rect('#a06848', 4, 14, 5, 1, g); rect('#a06848', 6, 13, 1, 3, g); } rect(INK, 0, 21, 16, 1, g); }
+  if (!west) rect(INK, 0, 0, 1, 22, g); if (!east) rect(INK, 15, 0, 1, 22, g);
+  rect(INK, 0, 0, south ? 0 : 16, south ? 0 : 1, g);
+  return c;
+}
+function stakes(seed, south) {
+  const c = makeCanvas(16, 22), g = c.g;
+  for (const base of south ? [0, 8] : [0]) for (let i = 0; i < 3; i++) {
+    const x = [0, 5, 10][i], w = i === 2 ? 6 : 5, up = Math.floor(hash(i, base, seed) * 4), y = base + up, h = south ? 14 : 22 - y;
+    rect(INK, x, y + 2, w, h - 2, g); rect(INK, x + 1, y, w - 2, 3, g); rect(PLANK[4], x + 1, y + 1, w - 2, 2, g); rect('#e8d0a0', x + 2, y + 1, 1, 1, g);
+    rect(PLANK[2], x + 1, y + 3, w - 2, h - 4, g); rect(PLANK[3], x + 1, y + 3, 1, h - 4, g); rect(PLANK[1], x + w - 2, y + 3, 1, h - 4, g);
+    if (hash(i, seed, 5) > 0.4) rect(PLANK[0], x + 2, y + 6 + (seed * 3 + i * 5) % 7, 1, 3, g);
+  }
+  if (!south) { for (const y of [8, 15]) { rect(INK, 0, y, 16, 3, g); for (let x = 0; x < 16; x++) rect(x % 5 === 2 ? '#f0d888' : (x + y) % 3 ? '#c89838' : '#906030', x, y + 1, 1, 1, g); } }
+  return c;
+}
+const PAINTED = {};
+const cached = (key, make) => PAINTED[key] || (PAINTED[key] = make());
+/* Nieve sobre copas, techos y piedras */
+function frosted(src) {
+  return cached('nieve' + (src.tag || (src.tag = Object.keys(PAINTED).length + 1)), () => {
+    const { width: w, height: h } = src, c = makeCanvas(w, h), a = src.g.getImageData(0, 0, w, h).data; c.g.drawImage(src, 0, 0);
+    for (let x = 0; x < w; x++) { let y = 0; while (y < h && !a[(y * w + x) * 4 + 3]) y++; if (y > h * 0.75) continue; const n = 2 + Math.round(hash(x >> 1, 4) * 2); for (let k = 1; k <= n && a[((y + k) * w + x) * 4 + 3]; k++) rect(k === n ? '#c0c8c8' : '#f8f8f8', x, y + k, 1, 1, c.g); }
+    return c;
+  });
+}
+function wheel(g, cx, cy, r) { clump(g, cx, cy, r, r, PLANK, 2, 0.1); clump(g, cx, cy, r - 1.6, r - 1.6, [INK, INK, INK, INK, INK], 2, 0); for (const [a, b] of [[1, 0], [0, 1], [0.7, 0.7], [0.7, -0.7]]) limb(g, [[cx - a * (r - 1), cy - b * (r - 1)], [cx + a * (r - 1), cy + b * (r - 1)]], 1, PLANK[3]); rect('#c0c8c8', cx - 1, cy - 1, 2, 2, g); }
+Object.assign(TILE, {
+  casa: house(0), casona: house(1),
+  hay: (() => { const c = makeCanvas(18, 20), g = c.g; clump(g, 9, 11, 8.6, 9, STRAW, 5, 0.7); rect(STRAW[1], 1, 13, 16, 6, g); clump(g, 9, 12, 8, 7.4, STRAW, 9, 0.8); for (let i = 0; i < 16; i++) rect(STRAW[Math.floor(hash(i, 3) * 4)], 2 + i * 7 % 14, 7 + i * 5 % 11, 1, 3, g); rect('#a83038', 1, 12, 16, 1, g); rect('#782030', 12, 12, 5, 1, g); return outline(c); })(),
+  barrel: (() => { const c = makeCanvas(14, 18), g = c.g; for (let y = 1; y < 17; y++) { const i = y < 4 || y > 13 ? 1 : 0; for (let x = i; x < 14 - i; x++) rect(PLANK[x < 3 ? 3 : x < 6 ? 4 : x < 9 ? 3 : x < 11 ? 2 : 1], x, y, 1, 1, g); } for (const x of [4, 7, 10]) rect(PLANK[1], x, 4, 1, 12, g); rect(PLANK[1], 2, 1, 10, 3, g); rect(PLANK[4], 3, 1, 8, 2, g); for (const y of [5, 12]) { rect('#505070', 0, y, 14, 2, g); rect('#98a0b0', 2, y, 4, 1, g); } return outline(c); })(),
+  gate: (() => { const c = makeCanvas(16, 22), g = c.g; rect(INK, 0, 0, 16, 22, g); rect(PLANK[3], 1, 1, 14, 3, g); rect(PLANK[4], 1, 1, 14, 1, g); for (let x = 1; x < 15; x++) rect(PLANK[x % 4 === 0 ? 0 : x % 4 === 1 ? 3 : 2], x, 5, 1, 16, g); rect(INK, 7, 5, 2, 16, g); for (const y of [8, 16]) { rect('#505070', 1, y, 14, 2, g); for (let x = 2; x < 15; x += 3) rect('#c0c8c8', x, y, 1, 1, g); } rect('#d8b058', 5, 12, 2, 2, g); rect('#d8b058', 9, 12, 2, 2, g); return c; })(),
+  cannon: rim((() => { const c = makeCanvas(22, 17), g = c.g; limb(g, [[9, 10], [19, 14]], 3, PLANK[2]); for (let x = 1; x < 16; x++) { const h = x < 3 ? 6 : x < 10 ? 4 : 6; rect('#505070', x, 7 - h / 2, 1, h, g); rect('#98a0b0', x, 8 - h / 2, 1, 1, g); rect('#303048', x, 6 + h / 2, 1, 1, g); } rect(INK, 1, 5, 1, 4, g); rect('#707890', 5, 5, 1, 4, g); rect('#505070', 16, 6, 2, 2, g); wheel(g, 11, 11, 4.6); return c; })()),
+  cannonUp: rim((() => { const c = makeCanvas(16, 20), g = c.g; rect(PLANK[2], 5, 12, 6, 6, g); rect(PLANK[1], 7, 12, 2, 7, g); for (const x of [2, 11]) { rect(PLANK[1], x, 8, 3, 9, g); rect(PLANK[3], x, 9, 1, 7, g); rect('#505070', x, 12, 3, 1, g); } for (let y = 1; y < 15; y++) { const w = y < 3 ? 6 : y < 9 ? 4 : 6; rect('#505070', 8 - w / 2, y, w, 1, g); rect('#98a0b0', 8 - w / 2, y, 1, 1, g); rect('#303048', 7 + w / 2, y, 1, 1, g); } rect(INK, 6, 1, 4, 1, g); return c; })()),
+  dummy: (() => { const c = makeCanvas(16, 22), g = c.g; rect(PLANK[2], 7, 14, 2, 8, g); rect(PLANK[3], 0, 9, 16, 2, g); clump(g, 8, 12, 5, 5.4, STRAW, 3, 0.6); clump(g, 8, 4.4, 3.8, 4, STRAW, 7, 0.4); rect('#a83038', 4, 8, 8, 1, g); rect('#782030', 6, 12, 4, 4, g); rect('#e8e8e0', 7, 13, 2, 2, g); return rim(c); })(),
+  flag: [0, 1, 2, 3].map(f => rim(art(22, 28, g => {
+    rect(PLANK[3], 3, 2, 2, 25, g); rect(PLANK[4], 3, 2, 1, 25, g); rect('#d8b058', 3, 1, 2, 2, g);
+    for (let x = 0; x < 14; x++) { const o = Math.round(Math.sin(x * 0.6 - f * 1.571) * (x / 9)), sh = Math.sin(x * 0.6 - f * 1.571) > 0.4; for (let y = 0; y < 12; y++) { const u = x - 6.5, v = y - 5.5, star = Math.abs(u) + Math.abs(v) < 3 || (Math.abs(u) < 0.6 || Math.abs(v) < 0.6) && Math.abs(u) + Math.abs(v) < 5; rect(star ? (sh ? '#c0c8c8' : '#f8f8f8') : sh ? '#283860' : '#3878c8', 5 + x, 3 + y + o, 1, 1, g); } }
+  }))),
+  fuente: [0, 1, 2, 3].map(f => { const c = makeCanvas(32, 36), g = c.g; clump(g, 15.5, 24, 15.5, 11.5, ROCKY, 3, 0.2); clump(g, 15.5, 22, 13, 8.6, Array(5).fill('#505070'), 3, 0); clump(g, 15.5, 22.6, 12.4, 7.8, ['#205098', '#3878c8', '#3878c8', '#4890d8', '#70b8f0'], 4, 0.5); for (let i = 0; i < 6; i++) { const a = i * 1.05 + f * 0.26; rect('#b8e8f8', Math.round(15 + Math.cos(a) * 9), Math.round(23 + Math.sin(a) * 5), 3, 1, g); } for (let x = 2; x < 30; x += 5) rect(ROCKY[1], x, 30 - Math.abs(x - 15) * 0.4 | 0, 1, 3, g); rect(ROCKY[2], 13, 9, 6, 14, g); rect(ROCKY[4], 13, 9, 2, 14, g); rect(ROCKY[1], 18, 9, 1, 14, g); clump(g, 15.5, 9, 6, 2.8, ROCKY, 5, 0.1); outline(c); for (const s of [-1, 1]) for (let i = 0; i < 9; i++) rect((i + f) % 4 < 2 ? '#f8f8f8' : '#70b8f0', Math.round(15.5 + s * (1 + i * 0.9)), Math.round(5 + (i - 2) ** 2 * 0.3), 1, 2, g); rect('#f8f8f8', 15, 2 + (f & 1), 2, 5, g); return c; }),
+  boat: (() => {
+    const c = makeCanvas(64, 58), g = c.g;
+    for (const [x, y, h] of [[20, 4, 40], [40, 1, 43]]) { rect(PLANK[1], x, y, 2, h, g); rect(PLANK[3], x, y, 1, h, g); }
+    const sail = (x, y, w, h, cross) => { rect(PLANK[1], x - 1, y - 1, w + 2, 2, g); for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) { const belly = Math.sin(j / h * 3.1) * 2; rect(i > w * 0.8 || j > h - 3 ? '#d8b880' : i % 7 === 6 ? '#e8d0a0' : '#f8f0c8', Math.round(x + i - belly), y + 1 + j, 1, 1, g); } if (cross) { rect('#a83038', x + w / 2 - 2, y + 4, 3, h - 6, g); rect('#a83038', x + 3, y + h / 2 - 1, w - 7, 3, g); } };
+    sail(12, 8, 18, 10); sail(10, 21, 21, 14, true); sail(33, 5, 17, 11); sail(32, 19, 19, 15);
+    for (let j = 0; j < 17; j++) { const l = Math.round(3 + j * j * 0.05 + (j < 5 ? 0 : 1)), r = Math.round(61 - j * j * 0.05), top = j < 5; for (let x = l; x < r; x++) if (!top || x < 14 || x > 46) rect(j % 5 === 4 ? PLANK[0] : j === 6 ? '#d8b058' : x < 22 ? PLANK[3] : PLANK[2], x, 38 + j, 1, 1, g); }
+    for (let x = 14; x < 50; x += 8) { rect(INK, x, 46, 4, 3, g); rect('#505070', x + 1, 47, 3, 1, g); }
+    rect('#a83038', 42, 0, 7, 4, g); outline(c);
+    return c;
+  })(),
+  stalks: art(18, 9, g => { for (let x = 0; x < 18; x++) { const h = 5 + Math.floor(hash(x, 2) * 4); rect(['#906030', '#d8b058', '#c89838'][x % 3], x, 9 - h, 1, h, g); if (x % 3 === 1) rect('#f0d888', x, 9 - h, 1, 3, g); } })
+});
+TILE.fountain = TILE.fuente[0]; TILE.banner = TILE.flag[0];
+/* Puente: tablones con barandas en los bordes libres */
+function bridgeTile(g, px, py, at, x, y) {
+  const across = '~VuN'.includes(at(x, y - 1) || '.') || '~VuN'.includes(at(x, y + 1) || '.') || !'~VuN'.includes(at(x - 1, y) || '.'), rail = (n) => n !== '=' && n !== 'd' && n !== '.';
+  for (let i = 0; i < 16; i++) for (let j = 0; j < 16; j++) { const u = across ? i : j, v = across ? j : i, b = Math.floor(u / 4); rect(u % 4 === 3 ? PLANK[0] : hash(b + (across ? x : y) * 4, 3) > 0.6 ? PLANK[2] : u % 4 === 0 ? PLANK[4] : PLANK[3], px + i, py + j, 1, 1, g); if (v === 7 && u % 4 === 1) rect(PLANK[1], px + i, py + j, 1, 1, g); }
+  if (across) { for (const [n, yy] of [[at(x, y - 1), -1], [at(x, y + 1), 13]]) if (rail(n)) { rect(INK, px, py + yy, 16, 4, g); rect(PLANK[4], px, py + yy + 1, 16, 1, g); rect(PLANK[2], px, py + yy + 2, 16, 1, g); rect(INK, px + 6, py + yy - 3, 5, 7, g); rect(PLANK[4], px + 7, py + yy - 2, 3, 2, g); rect(PLANK[2], px + 7, py + yy, 3, 3, g); } }
+  else for (const [n, xx] of [[at(x - 1, y), 0], [at(x + 1, y), 12]]) if (rail(n)) { rect(INK, px + xx, py, 4, 16, g); rect(PLANK[4], px + xx + 1, py, 1, 16, g); rect(PLANK[2], px + xx + 2, py, 1, 16, g); }
+}
+/* Juncos y totoras del pantano */
+function reeds(g, px, py, seed) {
+  for (let i = 0; i < 3; i++) { const x = px + 2 + i * 5 + Math.floor(hash(i, seed) * 3), h = 8 + Math.floor(hash(i, seed, 2) * 5), y = py + 13 - i % 2 * 4; rect('#286850', x, y - h, 1, h, g); rect('#68b058', x + 1, y - h + 3, 1, h - 3, g); rect('#409058', x - 1, y - 4, 1, 4, g); if (i !== 1) { rect('#785040', x, y - h - 1, 2, 4, g); rect('#a07850', x, y - h - 1, 1, 2, g); } }
+}
+
+/* base, matiz oscuro, matiz claro, brizna, brizna oscura, brillo */
 const GROUND = {
-  grass: ['#68c858', '#48a848', '#88d870'], hill: ['#98c860', '#70a848', '#b8e080'],
-  dirt: ['#d8b078', '#b88850', '#e8c898'], stone: ['#b8b4a8', '#908c84', '#d0ccc0'], ash: ['#a89888', '#80706a', '#c0b0a0'], winter: ['#98a878', '#708060', '#b8c098']
+  grass: ['#80c870', '#70b868', '#90d078', '#58a058', '#488850', '#b0e088'], hill: ['#a0c868', '#90b860', '#b0d078', '#789850', '#608048', '#d0e090'],
+  winter: ['#a8b088', '#98a080', '#b8c098', '#788068', '#606858', '#d8e0c0'],
+  dirt: ['#d8b880', '#c8a870', '#e0c890', '#b08858', '#906848', '#f0e0b0'], ash: ['#a89888', '#988880', '#b8a898', '#786868', '#605058', '#d0c0b0'], stone: ['#b8b4a8', '#908c84', '#d0ccc0']
 };
+const TUFTS = [['..d..', 'd.d.d', 'dldld', '.dDd.'], ['d.d', 'dld', '.D.'], ['l...l.', '.d.dl.', '.dld..', '..D...'], ['.d.d', 'ld.d', '.dD.']].map(r => r.map(x => [...x]));
+const BLOOM = ['.w..w.', 'wyWwyW', '.W..W.', '.D.DD.'].map(x => [...x]), PETALS = [['#f8f8f0', '#c8d0e0'], ['#f8d850', '#e0a030'], ['#f07880', '#c84868'], ['#a890e8', '#7860b8']];
+const rgba = c => 0xff000000 | parseInt(c.slice(5, 7), 16) << 16 | parseInt(c.slice(3, 5), 16) << 8 | parseInt(c.slice(1, 3), 16);
+function stamp(g, rows, x, y, pal) { rows.forEach((r, j) => r.forEach((p, i) => { if (p !== '.') rect(pal[p], x + i, y + j, 1, 1, g); })); }
 function paintGround(g, style, seed, w, h) {
-  const [base, dark, light] = GROUND[style], r = seeded(seed);
-  rect(base, 0, 0, w, h, g);
+  const [base, dark, light, blade, root, shine] = GROUND[style];
   if (style === 'stone') {
-    for (let y = 0; y < h; y += 8) for (let x = (y / 8 % 2) * -6; x < w; x += 12) { rect(dark, x, y + 7, 12, 1, g); rect(dark, x + 11, y, 1, 8, g); if (r() < 0.4) rect(light, x + 1, y + 1, 8, 1, g); }
+    /* Adoquines irregulares con musgo en las juntas */
+    for (let y = 0; y < h; y += 8) for (let x = -Math.floor(hash(y, seed) * 12), n = 0; x < w; n++) {
+      const pw = 9 + Math.floor(hash(n, y, seed) * 6), k = hash(n, y, 4), worn = noise(x, y, 50, seed);
+      rect(k < 0.22 ? '#a89888' : k > 0.86 ? '#b8b8b8' : '#b8a898', x, y, pw, 8, g); rect(k > 0.5 ? '#d8b880' : '#c8a870', x + 1, y, pw - 3, 1, g); rect('#988880', x, y + 6, pw, 1, g);
+      rect(worn > 0.68 && k > 0.4 ? '#789850' : '#786868', x, y + 7, pw, 1, g); rect('#786868', x + pw - 1, y, 1, 8, g); if (k > 0.93) { rect('#786868', x + 4, y + 2, 1, 2, g); rect('#786868', x + 5, y + 4, 1, 2, g); }
+      x += pw;
+    }
     return;
   }
-  for (let i = 0; i < w * h / 266; i++) {
-    const x = Math.floor(r() * (w - 4)), y = Math.floor(r() * (h - 4)), k = r();
-    if (style === 'dirt' || style === 'ash') { rect(k < 0.5 ? dark : light, x, y, k < 0.25 ? 3 : 2, 1, g); continue; }
-    if (k < 0.55) { rect(dark, x, y, 1, 2, g); rect(dark, x + 3, y, 1, 2, g); rect(dark, x + 1, y + 2, 2, 1, g); rect(light, x + 1, y + 1, 1, 1, g); }
-    else if (k < 0.93) rect(light, x, y, 3, 1, g);
-    else { rect('#f8f8f0', x, y, 3, 3, g); rect('#f8c840', x + 1, y + 1, 1, 1, g); }
+  const img = g.createImageData(w, h), px = new Uint32Array(img.data.buffer), c = [dark, base, light].map(rgba);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const n = noise(x, y, 26, seed) * 0.75 + noise(x, y, 9, seed) * 0.25 + ((x + y & 1) - 0.5) * 0.035; px[y * w + x] = c[n < (style === 'dirt' ? 0.27 : 0.36) ? 0 : n > (style === 'dirt' ? 0.72 : 0.62) ? 2 : 1]; }
+  if (style === 'winter') for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const deepSnow = (a, b) => noise(a, b, 34, seed + 5) * 0.8 + noise(a, b, 7, seed + 6) * 0.2 > 0.56; if (deepSnow(x, y)) px[y * w + x] = rgba(!deepSnow(x, y + 2) ? '#98a0b0' : !deepSnow(x, y - 2) || !deepSnow(x - 2, y) ? '#f8f8f8' : noise(x, y, 9, 3) < 0.3 ? '#c0c8c8' : '#e8e8e0'); }
+  g.putImageData(img, 0, 0);
+  const bare = style === 'dirt' || style === 'ash', pal = { d: blade, D: root, l: shine };
+  for (let y = 0; y < h - 5; y += 9) for (let x = 0; x < w - 6; x += 9) {
+    const k = hash(x, y, seed), a = x + Math.floor(hash(x, y, 7) * 6), b = y + Math.floor(hash(x, y, 8) * 5), flowers = noise(x, y, 40, seed + 3) > 0.64;
+    if (bare) { if (k < 0.22) { rect(blade, a, b + 1, 3, 1, g); rect(shine, a, b, 2, 1, g); } else if (k < 0.4) rect(dark, a, b, 4, 1, g); continue; }
+    if (k < 0.4) stamp(g, TUFTS[Math.floor(k * 10)], a, b, pal);
+    else if (k < 0.5) rect(shine, a, b, 2, 1, g);
+    else if (style !== 'winter' && k > (flowers ? 0.8 : 0.985)) { const [p, s] = PETALS[Math.floor(noise(x, y, 60, seed + 9) * 3.99)]; stamp(g, BLOOM, a, b, { w: p, W: s, y: p === '#f8d850' ? '#c87028' : '#f8d850', D: root }); }
+    else if (k > 0.68 && k < 0.69) { rect(INK, a, b, 4, 3, g); rect('#c0c8c8', a, b, 3, 2, g); rect('#707890', a + 1, b + 2, 3, 1, g); }
   }
 }
+/* Valor de pertenencia de cada píxel a una zona de casillas: suaviza esquinas y ondula los bordes */
+function zone(map, kinds) {
+  const rows = map.length, cols = map[0].length, on = map.map(r => Array.from(r, c => kinds.includes(c) ? 1 : 0)), at = (x, y) => on[Math.max(0, Math.min(rows - 1, y))][Math.max(0, Math.min(cols - 1, x))];
+  return (px, py) => {
+    const u = (px + 0.5) / T - 0.5, v = (py + 0.5) / T - 0.5, i = Math.floor(u), j = Math.floor(v), a = u - i, b = v - j;
+    const f = (at(i, j) * (1 - a) + at(i + 1, j) * a) * (1 - b) + (at(i, j + 1) * (1 - a) + at(i + 1, j + 1) * a) * b;
+    return f <= 0.3 || f >= 0.75 ? f : f + (noise(px, py, 5, 77) - 0.5) * 0.22;
+  };
+}
+/* Primero lo quieto (caminos y riscos), que se comparte entre cuadros; después lo que se mueve */
+function paintZones(g, map, moving, tick, shared) {
+  const w = map[0].length * T, h = map.length * T, has = k => map.some(r => Array.from(r).some(c => k.includes(c)));
+  const todo = [];
+  if (has('d')) todo.push(['d=G', (f, x, y, F) => {
+    if (F(x, y - 2) < 0.5) return '#a07850'; if (F(x, y - 4) < 0.5) return '#c09860';
+    if (F(x, y + 1) < 0.5 || F(x - 1, y) < 0.5 || F(x + 1, y) < 0.5) return '#b08858';
+    const n = noise(x, y, 11, 5) + ((x + y & 1) - 0.5) * 0.05, k = hash(x >> 1, y, 12);
+    return k > 0.985 ? '#a07850' : k < 0.012 ? '#f8f0c8' : n > 0.62 ? '#e8d0a0' : n < 0.3 ? '#c8a870' : '#d8b880';
+  }]);
+  if (has('M')) todo.push(['M', (f, x, y, F) => {
+    if (F(x, y + 1) < 0.5 || F(x - 1, y) < 0.5 || F(x + 1, y) < 0.5 || F(x, y - 1) < 0.5) return '#382838';
+    let k = 2; while (k < 13 && F(x, y + k) >= 0.5) k += 1;
+    if (k < 13) { const crack = Math.abs(noise(x, y * 0.4, 5, 8) - 0.5) < 0.035, v = noise(x, y * 0.35, 6, 4) + (k - 6) * 0.045 - (hash(x >> 1, y >> 2, 3) > 0.8 ? 0.15 : 0); return k === 12 ? '#e8d0a0' : crack || k < 3 ? '#584038' : v < 0.3 ? '#785040' : v < 0.55 ? '#a07850' : v < 0.8 ? '#b88860' : '#d8b880'; }
+    const n = noise(x, y, 9, 6); return F(x, y - 2) < 0.5 || F(x - 2, y) < 0.5 ? '#d8b880' : n > 0.6 ? (hash(x, y, 2) > 0.7 ? '#a0c868' : '#789850') : hash(x >> 1, y, 5) > 0.94 ? '#785040' : n < 0.3 ? '#a07850' : '#b88860';
+  }]);
+  if (has('m')) todo.push(['m', (f, x, y, F) => {
+    if (F(x, y - 2) < 0.5) return '#584038'; if (F(x, y - 3) < 0.5) return '#382838';
+    if (f < 0.58) return '#608048';
+    const n = noise(x, y, 12, 41) * 0.8 + noise(x, y, 4, 42) * 0.2;
+    if (n < 0.5) { const glint = hash(x >> 2, y, 43); return n > 0.47 ? '#409058' : y % 4 === 1 && glint > 0.86 && Math.floor(glint * 90 + tick) % 4 < 2 ? '#b8c098' : n < 0.3 ? '#184840' : '#286850'; }
+    return n < 0.54 ? '#584038' : (x + y & 1) && n > 0.66 ? '#789850' : '#608048';
+  }]);
+  if (has('w')) todo.push(['w', (f, x, y, F) => {
+    const col = x + (tick === 1 ? y >> 3 & 1 : tick === 3 ? -(y >> 3 & 1) : 0), yy = (y + Math.floor(hash(Math.floor(col / 3), 4) * 5)) % 9, edge = F(x, y + 4) < 0.5, c = (col % 3 + 3) % 3;
+    if (edge) return c === 1 ? '#c89838' : '#785028';
+    return yy < 5 ? ['#c89838', '#f8e080', '#e8b848'][c] : ['#906028', '#d8a840', '#a87830'][c];
+  }]);
+  if (has('~V=uNl')) for (const [kinds, P] of [['~=ul', ['#3878c8', '#4890d8', '#70b8f0', '#b8e8f8']], ['VN', ['#205098', '#3068b0', '#5090d0', '#a8d8f0']]]) if (has(kinds)) todo.push([kinds === 'VN' ? 'VN' : '~=ulVN', (f, x, y, F) => {
+    if (F(x, y - 2) < 0.5) return '#a07850'; if (F(x, y - 4) < 0.5) return '#785040'; if (F(x, y - 5) < 0.5) return '#484058';
+    const d = f - 0.5 + Math.sin((x + y) * 0.35 + tick * 1.571) * 0.02;
+    if (d < 0.07) return '#f0f8f8'; if (d < 0.13) return P[3]; if (d < 0.2) return P[2];
+    const i = Math.floor((x + (y >> 3) * 5) / 12), j = y >> 3, k = hash(i, j, 21), q = (x + (y >> 3) * 5) % 12, on = Math.floor(k * 9);
+    if (on < 4 && (on + tick) % 4 < 2) { const r = y % 8; if (r === 3 && q > 2 && q < 8 || r === 2 && (q === 2 || q === 8)) return (on + tick) % 4 ? P[2] : P[3]; }
+    return noise(x, y, 14, 31) + ((x + y & 1) - 0.5) * 0.06 > 0.5 ? P[1] : P[0];
+  }]);
+  const now = todo.filter(([kinds]) => moving !== (kinds === 'd=G' || kinds === 'M'));
+  if (!now.length) return;
+  const img = g.getImageData(0, 0, w, h), px = new Uint32Array(img.data.buffer), memo = {};
+  for (const [kinds, color] of now) {
+    const raw = zone(map, kinds), cache = shared[kinds] || (shared[kinds] = new Float32Array(w * h).fill(-1)), F = (x, y) => { if (x < 0 || x >= w || y < 0 || y >= h) return raw(x, y); const i = y * w + x; return cache[i] < 0 ? cache[i] = Math.max(0, raw(x, y)) : cache[i]; };
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const f = F(x, y); if (f >= 0.5) { const c = color(f, x, y, F); px[y * w + x] = memo[c] ??= rgba(c); } }
+  }
+  g.putImageData(img, 0, 0);
+}
+/* Sombra ovalada proyectada hacia abajo a la derecha */
+function castShadow(g, cx, cy, rx, ry) { for (let y = -ry; y <= ry; y++) { const s = Math.round(rx * Math.sqrt(1 - (y / (ry + 0.5)) ** 2)); rect('#20305050', cx - s, cy + y, s * 2, 1, g); } }
 /* Dibuja un mapa completo en un lienzo; "over" recibe lo que tapa a los personajes */
-function paintMap(map, style, seed, tick) {
-  const w = map[0].length * T, h = map.length * T, base = makeCanvas(w, h), over = makeCanvas(w, h), g = base.g;
-  paintGround(g, style, seed, w, h);
+function paintMap(map, style, seed, tick, shared = {}) {
+  const w = map[0].length * T, h = map.length * T, base = makeCanvas(w, h), over = makeCanvas(w, h, true), g = base.g;
+  if (!shared.still) { shared.still = makeCanvas(w, h); paintGround(shared.still.g, style, seed, w, h); paintZones(shared.still.g, map, false, tick, shared); }
+  g.drawImage(shared.still, 0, 0);
+  paintZones(g, map, true, tick, shared);
   const at = (x, y) => (map[y] && map[y][x]) || '';
   const boats = [];
+  const cold = img => style === 'winter' ? frosted(img) : img;
+  const stand = (img, x, y, high) => { g.drawImage(img, x, y); over.g.drawImage(img, 0, 0, img.width, high, x, y, img.width, high); };
   map.forEach((row, y) => row.forEach((t, x) => {
     const px = x * T, py = y * T;
-    if (t === 'd') {
-      rect('#d8b078', px, py, T, T, g);
-      rect('#b88850', px + 3 + x * 5 % 8, py + 5, 2, 1, g); rect('#e8c898', px + x * 7 % 11, py + 11, 3, 1, g);
-      if (!'d=G'.includes(at(x, y - 1))) rect('#b88850', px, py, T, 1, g);
-      if (!'d=G'.includes(at(x, y + 1))) rect('#b88850', px, py + 15, T, 1, g);
-    }
-    if (t === 'w') for (let i = 0; i < 4; i++) { rect('#b88828', px + 1 + i * 4, py + 4, 1, 11, g); rect('#f8e080', px + i * 4, py + 2, 3, 5, g); rect('#e8c050', px + 1 + i * 4, py + 1, 1, 7, g); }
-    if (t === 'm') { rect('#587850', px, py, T, T, g); rect('#486840', px + x * 5 % 6, py + 4, 8, 3, g); rect('#78a0a0', px + 3, py + 10 + (tick + x) % 2, 9, 2, g); if ((x + y) % 2) for (let i = 0; i < 3; i++) { rect('#a8b858', px + 2 + i * 5, py + 1, 1, 9, g); rect('#805028', px + 2 + i * 5, py, 1, 3, g); } }
-    if ('~V=uNl'.includes(t)) {
-      const sea = t === 'V' || t === 'N', [w1, w2, w3] = sea ? ['#2060b0', '#184890', '#4890d8'] : ['#3890e8', '#2870c8', '#68b8f8'];
-      rect(w1, px, py, T, T, g);
-      for (let i = 0; i < 4; i++) rect(i % 2 ? w3 : w2, px + (x * 7 + i * 9 + tick * 2) % 12, py + 2 + i * 4, 4, 1, g);
-      const wet = c => c === '' || '~V=uNl'.includes(c), foam = '#e8f8ff';
-      if (!wet(at(x, y - 1))) { rect('#885830', px, py, T, 3, g); rect(foam, px, py + 3 + (tick + x) % 2, T, 1, g); }
-      if (!wet(at(x, y + 1))) rect(foam, px, py + 14 - (tick + x) % 2, T, 1, g);
-      if (!wet(at(x - 1, y))) rect(foam, px + (tick + y) % 2, py, 1, T, g);
-      if (!wet(at(x + 1, y))) rect(foam, px + 15 - (tick + y) % 2, py, 1, T, g);
-      if (t === '=') g.drawImage(TILE.bridge, px, py);
-    }
-    const img = { o: 'rock', h: 'hay', '#': 'wall', P: 'palisade', G: 'gate', M: 'cliff', X: 'ruin', b: 'bush', B: 'barrel' }[t];
-    if (img) { if (t === 'o' || t === 'h' || t === 'X') rect('#18202838', px + 1, py + 13, 14, 3, g); g.drawImage(TILE[img], px, py); }
-    if (t === 'Y') { rect('#18202838', px + 2, py + 13, 12, 3, g); g.drawImage(TILE.rewe, px, py - 6); over.g.drawImage(TILE.rewe, 0, 0, 16, 6, px, py - 6, 16, 6); }
-    if (t === 'O' && at(x - 1, y) !== t && at(x, y - 1) !== t) g.drawImage(TILE.fountain, px, py);
+    if (t === 'm' && hash(x, y, 6) < 0.5) reeds(g, px, py, x * 9 + y);
+    if (t === '=') bridgeTile(g, px, py, at, x, y);
+    if (t === '#') { const south = at(x, y + 1) === '#', on = c => c === '#' || c === 'G', seed = Math.floor(hash(x, y, 2) * 6); const img = cached(['muro', south, on(at(x - 1, y)), on(at(x + 1, y)), seed].join(), () => snap(wallTile(south, on(at(x - 1, y)), on(at(x + 1, y)), seed))); if (!south) rect('#20305050', px, py + 16, 18, 3, g); if (at(x, y - 1) === '#') g.drawImage(img, 0, south ? 0 : 0, 16, 22, px, py - (south ? 0 : 5), 16, 22); else stand(img, px, py - 5, 5); }
+    if (t === 'P') { const south = at(x, y + 1) === 'P' && at(x, y - 1) === 'P', seed = Math.floor(hash(x, y, 3) * 5), img = cached('empalizada' + south + seed, () => snap(stakes(seed, south))); if (!south) rect('#20305050', px + 1, py + 16, 17, 3, g); if (south) g.drawImage(img, px, py - 4); else stand(img, px, py - 5, 5); }
+    if (t === 'G') { rect('#20305050', px, py + 16, 17, 3, g); stand(TILE.gate, px, py - 6, 6); }
+    if (t === 'h') { castShadow(g, px + 10, py + 14, 10, 2); stand(TILE.hay, px - 1, py - 4, 4); }
+    if (t === 'B') { castShadow(g, px + 9, py + 14, 8, 2); g.drawImage(TILE.barrel, px + 1, py - 2); }
+    if (t === 'o') { castShadow(g, px + 9, py + 13, 8, 2); g.drawImage(cold(TILE.rock), px, py + 2); }
+    if (t === 'X') { castShadow(g, px + 9, py + 14, 9, 2); stand(TILE.ruin, px - 1, py - 4, 4); }
+    if (t === 'Y') { castShadow(g, px + 10, py + 14, 7, 2); stand(TILE.rewe, px, py - 8, 8); }
+    if (t === 'F' || t === 'f') castShadow(g, px + 8, py + 14, 9, 2);
+    if (t === 'O' && at(x - 1, y) !== t && at(x, y - 1) !== t) { castShadow(g, px + 18, py + 28, 16, 4); stand(TILE.fuente[tick], px, py - 4, 6); }
     if (t === 'N' && at(x - 1, y) !== t && at(x, y - 1) !== t) boats.push([px, py]);
-    if (t === 'T' || t === 'A') {
-      const tree = TILE[t === 'T' ? 'tree' : 'araucaria'];
-      rect('#18202838', px + 1, py + 13, 14, 3, g);
-      g.drawImage(tree, px - 1, py - 5);
-      over.g.drawImage(tree, 0, 0, 18, 5, px - 1, py - 5, 18, 5);
-    }
-    if ((t === 'C' || t === 'R') && at(x - 1, y) !== t && at(x, y - 1) !== t) g.drawImage(t === 'C' ? TILE.casa : TILE.ruka, px, py);
+    if (t === 'T') { castShadow(g, px + 9, py + 14, 10, 3); stand(cold(TREES[Math.floor(hash(x, y, seed) * 4)]), px - 4, py - 12, 12); }
+    if (t === 'A') { castShadow(g, px + 9, py + 14, 9, 2); stand(cold(TILE.araucaria), px - 6, py - 17, 17); }
+    if (t === 'C' && at(x - 1, y) !== t && at(x, y - 1) !== t) { castShadow(g, px + 28, py + 30, 29, 3); stand(cold(hash(x, y, 8) > 0.5 ? TILE.casa : TILE.casona), px - 4, py - 18, 18); }
+    if (t === 'R' && at(x - 1, y) !== t && at(x, y - 1) !== t) { castShadow(g, px + 27, py + 29, 29, 4); stand(cold(TILE.ruka), px - 4, py - 12, 12); }
   }));
-  for (const [x, y] of boats) g.drawImage(TILE.boat, x, y + tick % 2);
-  return { base, over };
+  for (const [x, y] of boats) { const b = [0, 1, 1, 0][tick]; stand(TILE.boat, x - 8, y - 26 + b, 26); for (let i = 0; i < 9; i++) rect(i % 2 ? '#b8e8f8' : '#f8f8f8', x - 6 + i * 7 + b, y + 27 + (i + tick) % 2, 5, 1, g); }
+  return { base: freeze(snap(base)), over };
 }
+/* ==================== Paleta maestra: 64 colores de 15 bits ==================== */
+const MASTER = ('182028 f8f8f8 ' +                               /* contorno y brillo */
+  'a06848 d09060 c88868 f0c098 ' +                               /* piel */
+  '184840 286850 409058 68b058 a0d068 ' +                        /* follaje */
+  '488850 58a058 70b868 80c870 90d078 ' +                 /* pasto */
+  '608048 789850 90b860 a0c868 ' +                               /* loma */
+  '788068 98a080 a8b088 b8c098 ' +                               /* invierno */
+  '505070 707890 98a0b0 b8b8b8 c0c8c8 e8e8e0 ' +                        /* piedra y acero */
+  '786868 988880 a89888 b8a898 ' +                        /* ceniza */
+  '382838 584038 785040 906030 a07850 b88860 c8a870 d8b880 e8d0a0 f8f0c8 ' + /* tierra y madera */
+  'c89838 d8b058 f0d888 c86840 ' +                               /* paja y teja */
+  'd84028 f09030 f8d848 ' +                                      /* fuego */
+  '205098 3878c8 4890d8 70b8f0 b8e8f8 ' +                        /* agua */
+  '782030 a83038 f08088 ' +                                      /* grana */
+  '303048 283860 586088 ' +                                      /* índigo */
+  '704080 a078c8').split(' ').map(c => '#' + c);
+const MASTER_RGB = MASTER.map(c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)));
+const nearest = new Map();
+/* Lleva un lienzo a la paleta maestra; con "max" limita además los colores del sprite, como en la consola */
+function snap(c, max = 0) {
+  const img = c.g.getImageData(0, 0, c.width, c.height), px = new Uint32Array(img.data.buffer), uses = new Map();
+  const near = (v, pool) => { let best = 0, d = 1e9; for (const m of pool) { const [r, g, b] = MASTER_RGB[m], u = (v & 255) - r, w = (v >> 8 & 255) - g, z = (v >> 16 & 255) - b, e = u * u * 3 + w * w * 4 + z * z * 2; if (e < d) { d = e; best = m; } } return best; };
+  const all = MASTER.map((_, i) => i), codes = MASTER.map(rgba).map(v => v >>> 0);
+  let last = 0, code = 0;
+  for (let i = 0; i < px.length; i++) {
+    const v = px[i];
+    if (v >>> 24 < 255) continue;
+    if (v === last && !max) { px[i] = code; continue; }
+    let m = nearest.get(v); if (m === undefined) nearest.set(v, m = near(v, all));
+    last = v; code = px[i] = codes[m]; if (max) uses.set(m, (uses.get(m) || 0) + 1);
+  }
+  while (max && uses.size > max) {
+    const [rare] = [...uses].filter(u => u[0]).sort((a, b) => a[1] - b[1])[0], n = uses.get(rare); uses.delete(rare);
+    const to = near(codes[rare], uses.keys()); uses.set(to, uses.get(to) + n);
+    for (let i = 0; i < px.length; i++) if (px[i] === codes[rare]) px[i] = codes[to];
+  }
+  c.g.putImageData(img, 0, 0);
+  return c;
+}
+for (const c of [...Object.values(TILE).flat(), ...TREES]) snap(c);
 
 /* ==================== Fuente 5x7 ==================== */
 const FONT = ('000000000000005F00000007000700147F147F14242A7F2A12231308646236495620500008070300001C2241000041221C002A1C7F1C2A08083E0808008070300008080808080000606000' +
@@ -403,13 +824,15 @@ function bar(g, dir, cx, cy, a, b, thick, color) {
 function paintWeapon(g, name, dir, cx, cy, tip) {
   const B = (a, b, t, c) => bar(g, dir, cx, cy, a, b, t, c);
   if (name === 'espada') { B(tip - 13, tip, 4, INK); B(tip - 12, tip - 1, 2, '#e8f0f8'); B(tip - 11, tip - 9, 8, INK); B(tip - 11, tip - 10, 6, '#e8c040'); }
-  else if (name === 'maza') { B(tip - 16, tip - 4, 4, INK); B(tip - 15, tip - 6, 2, WOOD[2]); B(tip - 9, tip, 10, INK); B(tip - 8, tip - 1, 8, WOOD[1]); B(tip - 8, tip - 5, 6, WOOD[2]); }
-  else if (name === 'lazo') { B(tip - 28, tip - 10, 4, INK); B(tip - 27, tip - 10, 2, WOOD[2]); B(tip - 11, tip, 12, INK); B(tip - 10, tip - 1, 10, '#f0d890'); B(tip - 9, tip - 2, 6, '#a88848'); }
+  else if (name === 'maza') { B(tip - 16, tip - 4, 4, INK); B(tip - 15, tip - 6, 2, WOOD[2]); B(tip - 9, tip, 8, INK); B(tip - 8, tip - 1, 10, INK); B(tip - 8, tip - 1, 6, PLANK[2]); B(tip - 7, tip - 2, 8, PLANK[2]); B(tip - 7, tip - 2, 4, PLANK[3]); B(tip - 5, tip - 3, 2, PLANK[4]); }
+  else if (name === 'lazo') { B(tip - 28, tip - 10, 4, INK); B(tip - 27, tip - 10, 2, WOOD[2]); for (const [r, c, t] of [[6, INK, 2], [5, '#f0d888', 2]]) for (let i = 0; i < 28; i++) { const u = i * Math.PI / 14, a = tip - 6 + Math.round(Math.cos(u) * r * 1.1), b = Math.round(Math.sin(u) * r * 0.8); bar(g, dir, cx + (DY[dir] ? b : 0), cy + (DX[dir] ? b : 0), a - 1, a + 1, t, c); } B(tip - 13, tip - 10, 4, '#a83038'); }
+  else if (name === 'arco') { for (let i = -7; i <= 7; i++) bar(g, dir, cx + (DY[dir] ? i : 0), cy + (DX[dir] ? i : 0), tip - 4 - Math.round(i * i / 12), tip - 2 - Math.round(i * i / 12), 2, Math.abs(i) > 6 ? INK : '#a07850'); }
+  else if (name === 'arcabuz') { B(tip - 20, tip, 4, INK); B(tip - 19, tip - 1, 2, '#707890'); B(tip - 20, tip - 10, 4, '#906030'); B(tip - 1, tip, 2, INK); }
   else if (name !== 'zarpa') { B(tip - 24, tip - 4, 4, INK); B(tip - 23, tip - 4, 2, WOOD[2]); if (name === 'lanza') { B(tip - 7, tip - 1, 6, INK); B(tip - 6, tip, 2, '#f8f8f8'); B(tip - 6, tip - 3, 4, '#c0d0e0'); } }
 }
 const ICON = {};
 for (const k of ['vara', 'lanza', 'maza', 'lazo']) { ICON[k] = makeCanvas(18, 14); paintWeapon(ICON[k].g, k, RIGHT, 0, 7, 17); }
-const shade = (x, y, w = 12) => { rect('#18202840', x + 8 - w / 2, y + 13, w, 3); rect('#18202840', x + 9 - w / 2, y + 12, w - 2, 5); };
+const shade = (x, y, w = 12) => { rect('#20305058', x + 8 - w / 2, y + 12, w, 3); rect('#20305058', x + 9 - w / 2, y + 11, w - 2, 1); rect('#20305058', x + 9 - w / 2, y + 15, w - 2, 1); };
 function meter(x, y, w, f, color) { rect(INK, x, y, w, 4); rect('#485068', x + 1, y + 1, w - 2, 2); rect(color, x + 1, y + 1, Math.round((w - 2) * Math.max(0, f)), 2); }
 const mix = (a, b, f) => '#' + [1, 3, 5].map(i => Math.round(parseInt(a.slice(i, i + 2), 16) * (1 - f) + parseInt(b.slice(i, i + 2), 16) * f).toString(16).padStart(2, '0')).join('');
 function landscape(top, sky, sunY, ground) {
@@ -418,7 +841,7 @@ function landscape(top, sky, sunY, ground) {
   ctx.drawImage(SCENE, 0, 0);
   rect(ground[0], 0, 118, W, 42); rect(ground[1], 0, 118, W, 2);
   for (let i = 0; i < 60; i++) rect(ground[i % 2 + 1], i * 71 % 240, 122 + i * 23 % 38, 3, 1);
-  for (const [x, y] of top) ctx.drawImage(TILE.araucaria, 0, 0, 18, 21, x, y, 36, 42);
+  for (const [x, y] of top) ctx.drawImage(TILE.araucaria, x - 8, y - 26, 56, 68);
 }
 const SCENE = art(W, H, g => {
   const ridge = (pts, x) => { const i = pts.findIndex(p => p[0] > x), [a, b] = pts[i - 1], [c, d] = pts[i]; return [Math.round(b + (d - b) * (x - a) / (c - a)), d < b]; };
@@ -567,7 +990,7 @@ function store() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); }
 const D = () => LEVELS[save.diff];
 
 const game = {
-  state: 'TITLE', chapter: 0, scene: 0, frame: 0, cursor: 0, menu: 0, back: 'TITLE', pick: 2, map: [], layers: [], actors: [], npcs: [], items: [], shots: [], fx: [], hazards: [],
+  state: 'TITLE', chapter: 0, scene: 0, frame: 0, cursor: 0, menu: 0, back: 'TITLE', pick: 2, map: [], layers: [], actors: [], npcs: [], items: [], shots: [], fx: [], hazards: [], bushes: [],
   player: null, steed: null, trail: [], joined: [], task: 0, ts: {}, check: null, dialog: null, fade: null, toast: null, alert: 0, dying: 0, reason: '', scroll: 0, shake: 0, flash: 0,
   bolt: null, escaped: 0, broken: false, rally: 0, hornWait: 0, lazy: 0, card: 0, pause: null, cam: { x: 0, y: 0 }
 };
@@ -992,8 +1415,10 @@ function mk(w, h, edge, parts, decor = '', n = 0) {
   return m.map(row => row.join(''));
 }
 function repaint() {
-  const wet = game.map.some(r => r.some(c => '~VuNm'.includes(c)));
-  game.layers = (wet ? [0, 1, 2] : [0]).map(t => paintMap(game.map, cur('ground') || 'grass', game.chapter * 3 + game.scene + 3, t));
+  const wet = game.map.some(r => r.some(c => '~VuNmwO'.includes(c)));
+  const shared = {};
+  game.layers = (wet ? [0, 1, 2, 3] : [0]).map(t => paintMap(game.map, cur('ground') || 'grass', game.chapter * 3 + game.scene + 3, t, shared));
+  game.bushes = []; game.map.forEach((row, y) => row.forEach((c, x) => { if (c === 'b') game.bushes.push([x, y]); }));
 }
 /* Despeja los adornos sueltos que caen sobre personajes u objetos */
 function clearSpots() {
@@ -1355,7 +1780,8 @@ function updatePlaying() {
   for (const a of game.actors) if (a.team === 'foe' && a.hp <= 0 && !a.kb) {
     a.dead = true;
     if (a.gone) continue;
-    puff(a.x, a.y, 'smoke'); gainXp(a.xp);
+    if (SPR[a.look] && SPR[a.look][DOWN]) game.fx.push({ x: a.x, y: a.y, t: 50, kind: 'fall', look: a.look, dir: a.dir }); else puff(a.x, a.y, 'smoke');
+    gainXp(a.xp);
     if (!a.fixed && !a.boss && Math.random() < 0.4 && !solidAt(a.x + 8, a.y + 8)) game.items.push({ kind: 'berry', x: a.x, y: a.y });
   }
   game.actors = game.actors.filter(a => !a.dead);
@@ -2076,45 +2502,117 @@ function update() {
 
 /* ==================== Dibujo del mundo ==================== */
 function bubble(ch, x, y, color = '#d82828') {
-  y -= 14 + (game.frame >> 4 & 1);
+  y -= 20 + (game.frame >> 4 & 1);
   rect(INK, x + 2, y, 12, 11); rect(INK, x + 6, y + 11, 4, 2); rect('#f8f8f8', x + 3, y + 1, 10, 9); rect('#f8f8f8', x + 7, y + 10, 2, 2);
   text(ch, x + 6, y + 2, color);
 }
+/* Arma en reposo, al hombro o en la mano */
+const CARRY = {};
+function carried(name, dir) {
+  const key = name + dir;
+  if (CARRY[key]) return CARRY[key];
+  const c = makeCanvas(18, 30), g = c.g, side = DX[dir] !== 0, x = side ? 5 : dir === DOWN ? 2 : 15, wood = '#a07850';
+  if (name === 'lanza' || name === 'vara' || name === 'lazo') {
+    limb(g, [[x, name === 'vara' ? 5 : 3], [x, 27]], 1, wood);
+    if (name === 'lanza') { rect('#e8e8e0', x, 1, 1, 5, g); rect('#98a0b0', x + 1, 3, 1, 3, g); rect('#a83038', x, 7, 1, 2, g); }
+    if (name === 'lazo') for (const [a, b] of [[-1, 1], [0, 1], [1, 2], [2, 3], [2, 4], [1, 5], [0, 6], [-1, 5], [-2, 4], [-2, 3]]) rect('#f0d888', x + a, b, 1, 1, g);
+  } else if (name === 'maza') { limb(g, [[x, 12], [x, 25]], 1, wood); clump(g, x + 0.5, 9.5, 2.4, 4, ['#584038', '#785040', '#906030', '#a07850', '#b88860'], 4, 0.3); }
+  else if (name === 'espada') { const s = dir === UP ? 1 : -1, hx = side ? 7 : x; limb(g, [[hx, 21], [hx + s * (side ? 4 : 1), 27]], 1, '#e8e8e0'); rect('#d8b058', hx - 1, 20, 3, 1, g); }
+  else if (name === 'arco') { for (let i = -7; i <= 7; i++) rect(wood, x + (dir === UP ? 1 : -1) * Math.round(2 - i * i / 20) * (side ? -1 : 1), 17 + i, 1, 1, g); rect('#e8e8e0', x, 11, 1, 13, g); }
+  else if (name === 'arcabuz') { limb(g, side ? [[2, 8], [10, 22]] : [[x, 6], [x, 24]], 1, '#505070'); limb(g, side ? [[8, 19], [11, 24]] : [[x, 17], [x, 25]], 2, wood); }
+  return CARRY[key] = snap(rim(dir === LEFT ? mirror(c) : c));
+}
+const HOLDS = { soldado: 'espada', capitan: 'espada', pedro: 'espada', arcabucero: 'arcabuz', nancu: 'arco', leucoton: 'arco', guerrero: 'lanza', chillican: 'lanza', cayumanque: 'lanza', orompello: 'espada', tucapel: 'maza', millaray: 'lanza' };
+function holding(a) {
+  if (a.info && a.info.bow) return 'arco';
+  if (a.ai === 'shooter') return 'arcabuz';
+  return a.weapon && a.weapon.label !== 'zarpa' ? a.weapon.label : null;
+}
+/* Estela del golpe: tajo curvo para maza y espada, líneas rectas para las astas */
+function slash(a, x, y, tip) {
+  const n = a.weapon.time - 4 - a.atk, wide = a.weapon.label === 'maza' ? 11 : 8;
+  if (n > 6 || a.weapon.label === 'zarpa') return;
+  const put = (along, across, w, c) => bar(ctx, a.dir, x + (DY[a.dir] ? across : 0), y + (DX[a.dir] ? across : 0), along, along + w, 1, c);
+  if (a.weapon.label === 'maza' || a.weapon.label === 'espada') for (let i = -wide; i <= wide; i++) { if ((i + wide) / wide / 2 * 5 > n + 2) continue; const k = Math.round(tip + 1 - i * i / wide * 0.8); put(k, i, 2, '#f8f8f8'); if (n < 4) put(k - 2, i, 2, '#b8e8f8'); }
+  else for (const i of [-4, 4]) put(tip - 12 + n, i, 8 - n, '#f8f8f8');
+}
 function drawActor(a) {
-  if (a.inv > 0 && (a.inv >> 1) % 2 && a.hp > 0) return;
-  const x = Math.round(a.x), y = Math.round(a.y);
-  if (a.hp <= 0 && a.team === 'hero' && a !== game.player && !a.fixed) {
-    shade(x, y); ctx.save(); ctx.translate(x + 16, y + 4); ctx.rotate(Math.PI / 2);
-    ctx.drawImage(SPR[a.look][a.look === 'trewa' ? RIGHT : DOWN][0], 0, 0); ctx.restore();
+  const x = Math.round(a.x), y = Math.round(a.y), flash = a.inv > a.safe - 5 && a.inv <= a.safe && a.hp < a.max, hero = a === game.player;
+  if (a.inv > 0 && !flash && (a.inv >> 1) % 2 && a.hp > 0) return;
+  const beast = a.look === 'puma' || a.look === 'perro' || a.look === 'trewa', person = !beast && !!SPR[a.look], boss = a.boss && !a.mount && BOSS[a.look];
+  if (a.hp <= 0 && a.team === 'hero' && !hero && !a.fixed) {
+    shade(x, y);
+    if (beast) ctx.drawImage(SPR[a.look][a.face][7], x - 2, y); else ctx.drawImage(SPR[a.look][DOWN][11], x - 4, y);
     meter(x + 1, y - 4, 14, a.down / 540, '#f8d048');
     return;
   }
-  const lift = a.atk > 0 ? (a.extended ? a.weapon.reach : a.weapon.reach - 8) : 0;
-  shade(x, y, a.mount ? 18 : 12);
+  shade(x, y, a.mount ? 22 : boss ? 18 : 12);
+  if (hero && a.hp <= 0 && person) { const f = game.dying > 40 ? 9 : game.dying > 28 ? 10 : 11; ctx.drawImage(SPR[a.look][f === 11 ? DOWN : a.dir][f], f === 11 ? x - 4 : x, f === 11 ? y : y - 9); return; }
   if (game.rally && a.team === 'hero' && !a.fixed && game.frame & 4) { rect('#f8e048', x, y + 14, 16, 1); rect('#f8e048', x + 2, y + 16, 12, 1); }
-  if (lift && a.dir === UP) paintWeapon(ctx, a.weapon.label, a.dir, x + 8, y + 9, 6 + lift);
-  const f = a.moving ? Math.floor(a.walk / 8) % 2 : 0;
-  if (a.look === 'cannon') { if (a.dir === LEFT) ctx.drawImage(TILE.cannon, x, y); else { ctx.save(); ctx.translate(x, y + 16); ctx.rotate(-Math.PI / 2); ctx.drawImage(TILE.cannon, 0, 0); ctx.restore(); } }
-  else if (a.look === 'dummy') ctx.drawImage(TILE.dummy, x, y);
-  else if (a.look === 'banner') ctx.drawImage(TILE.banner, x, y - 8);
-  else if (a.look === 'puma' || a.look === 'perro' || a.look === 'trewa') ctx.drawImage(SPR[a.look][a.face][f], x, y);
-  else if (a.mount && MOUNT[a.look]) ctx.drawImage(MOUNT[a.look][a.face][f], x - 3, y - 6 - (a.moving ? f : 0));
-  else ctx.drawImage(SPR[a.look][a.dir][f], x, y - 2);
-  if (lift && a.dir !== UP) paintWeapon(ctx, a.weapon.label, a.dir, x + 8, y + 9, 6 + lift);
-  if (a === game.player && cur('camo')) { if (a.hidden) ctx.drawImage(TILE.bush, x, y - 1); else { rect('#48a848', x + 2, y - 3, 3, 3); rect('#88d868', x + 6, y - 4, 4, 3); rect('#308038', x + 11, y - 3, 3, 3); } }
-  if (a === game.player && cur('carry')) ctx.drawImage(TILE.wood, x, y - 11);
-  if (a.team === 'foe' && (a.wind > 0 || a.charging > 0)) { rect(INK, x + 6, y - 9, 4, 8); rect('#f8d048', x + 7, y - 8, 2, 4); rect('#f8d048', x + 7, y - 3, 2, 1); }
-  if (a.team === 'foe' && a.stun > 20) { rect('#f8f048', x + 3 + (game.frame >> 3) % 3 * 4, y - 6, 2, 2); rect('#f8f8f8', x + 11 - (game.frame >> 3) % 3 * 4, y - 4, 2, 2); }
-  if (a.fixed && a.team === 'hero') meter(x - 2, y - 13, 20, a.hp / a.max, '#58c8f0');
-  else if (a.team === 'hero' && a !== game.player && a.hp < a.max) meter(x + 1, y - 7, 14, a.hp / a.max, '#58c8f0');
-  else if (a.team === 'foe' && !a.boss && a.hp < a.max) meter(x + 1, y - 7, 14, a.hp / a.max, '#e84838');
+  const held = holding(a), shot = (held === 'arco' && a.cool > (a.info.bow === 'dart' ? 136 : 62)) || (held === 'arcabuz' && a.wind > 0), hurt = a.inv > a.safe - 12 && a.inv <= a.safe && a.hp < a.max;
+  const striking = a.atk > 0 && a.extended, before = a.atk > 3 && !striking, ready = a.wind > 0 && !shot;
+  const lift = a.atk > 0 ? (striking ? a.weapon.reach : before ? a.weapon.reach - 12 : a.weapon.reach - 8) : ready && a.weapon && a.weapon.label !== 'zarpa' ? -2 : 0, out = a.atk > 0 || shot || (ready && held);
+  const seat = a.mount ? 8 : 0, top = boss ? 15 : a.mount ? 20 : person ? 7 : 0;
+  const weapon = () => { if (!out || a.ai === 'rider' && !a.atk) return; paintWeapon(ctx, held || 'zarpa', a.dir, x + 8, y + 9 - seat, shot ? 14 : 6 + lift); if (striking) slash(a, x + 8, y + 9 - seat, 6 + lift); };
+  if (a.dir === UP) weapon();
+  if (a.look === 'cannon') { if (a.dir === LEFT) ctx.drawImage(TILE.cannon, x - 3, y - 1); else ctx.drawImage(TILE.cannonUp, x, y - 4); }
+  else if (a.look === 'dummy') ctx.drawImage(flash ? whitened(TILE.dummy) : TILE.dummy, x, y - 6);
+  else if (a.look === 'banner') ctx.drawImage(TILE.flag[game.frame >> 3 & 3], x, y - 12);
+  else {
+    const f = a.moving ? 1 + (Math.floor(a.walk / 5) & 3) : 0, bob = a.moving && !a.mount && a.walk >> 3 & 1 ? 1 : 0, set = boss || SPR[a.look];
+    const img = beast ? beastPose(SPR[a.look][a.face], a.look, a) : a.mount && MOUNT[a.look] ? MOUNT[a.look][a.face][f + (a.atk > 0 ? 5 : 0)]
+      : set[a.dir][hurt ? 9 : striking || shot ? 7 : before || ready || a.charging > 0 ? 6 : a.atk > 0 ? 8 : a.stun > 20 ? 9 : -1] || stance(set[a.dir], a.moving, a.walk, a.max);
+    const [ox, oy] = beast ? [-2, 0] : a.mount ? [-7, -23] : boss ? [-4, -17] : [0, -9], rest = person && !boss && !a.mount && held && !out;
+    if (rest && a.dir !== DOWN && a.dir !== UP) ctx.drawImage(carried(held, a.dir), x - 1, y - 13 + bob);
+    ctx.drawImage(flash ? whitened(img) : img, x + ox, y + oy);
+    if (rest && !DX[a.dir]) ctx.drawImage(carried(held, a.dir), x - 1, y - 13 + bob);
+  }
+  if (a.dir !== UP) weapon();
+  if (!a.mount && !game.scroll && !a.fixed) wade(x, y);
+  if (hero && cur('camo')) { if (a.hidden) ctx.drawImage(TILE.bush, x - 1, y - 1); else { rect('#409058', x + 2, y - 8, 3, 3); rect('#a0d068', x + 6, y - 9, 4, 3); rect('#286850', x + 11, y - 8, 3, 3); } }
+  if (hero && cur('carry')) ctx.drawImage(TILE.wood, x, y - 18);
+  if (a.team === 'foe' && (a.wind > 0 || a.charging > 0)) { rect(INK, x + 6, y - 9 - top, 4, 8); rect('#f8d048', x + 7, y - 8 - top, 2, 4); rect('#f8d048', x + 7, y - 3 - top, 2, 1); }
+  if (a.team === 'foe' && a.stun > 20) { rect('#f8f048', x + 3 + (game.frame >> 3) % 3 * 4, y - 6 - top, 2, 2); rect('#f8f8f8', x + 11 - (game.frame >> 3) % 3 * 4, y - 4 - top, 2, 2); }
+  if (a.fixed && a.team === 'hero') meter(x - 2, y - 13 - (a.mount ? 12 : 0), 20, a.hp / a.max, '#58c8f0');
+  else if (a.team === 'hero' && !hero && a.hp < a.max) meter(x + 1, y - 7 - top, 14, a.hp / a.max, '#58c8f0');
+  else if (a.team === 'foe' && !a.boss && a.hp < a.max) meter(x + 1, y - 7 - top, 14, a.hp / a.max, '#e84838');
+}
+/* Pies dentro del trigo, el vado o el barro */
+function wade(x, y) {
+  const t = tileAt(x + 8, y + 12);
+  if (t === 'w') ctx.drawImage(TILE.stalks, x - 1, y + 8 );
+  else if (t === 'u' || t === 'm') { const k = game.frame >> 3 & 1; rect(t === 'u' ? '#4890d8' : '#608048', x + 2, y + 13, 12, 3); rect(t === 'u' ? '#b8e8f8' : '#b8c098', x + 1 + k, y + 12, 14 - k * 2, 1); }
+}
+/* Caída de un enemigo: dolor, de rodillas y al suelo */
+function drawFall(f) {
+  const x = Math.round(f.x), y = Math.round(f.y), set = BOSS[f.look] || SPR[f.look], big = BOSS[f.look] ? 8 : 0;
+  if (f.t < 14 && f.t >> 1 & 1) return;
+  shade(x, y, 14);
+  if (f.t > 26) { const img = set[f.dir][f.t > 38 ? 9 : 10]; ctx.drawImage(f.t > 46 ? whitened(img) : img, x - big / 2, y - 9 - big); } else ctx.drawImage(set[DOWN][11], x - 4 - big / 2, y - big);
+}
+/* Matorral: se mece solo y se abre cuando alguien lo pisa */
+function drawBush([x, y], open) {
+  const img = cur('ground') === 'winter' ? frosted(TILE.bush) : TILE.bush, px = x * T - 1, py = y * T;
+  castShadow(ctx, px + 10, py + 14, 8, 2);
+  if (open) { const k = game.frame >> 3 & 1; ctx.drawImage(img, 0, 0, 9, 16, px - 3 - k, py + 2, 9, 14); ctx.drawImage(img, 9, 0, 9, 16, px + 12 + k, py + 2, 9, 14); ctx.drawImage(img, 3, 9, 12, 7, px + 3, py + 10, 12, 6); return; }
+  const k = (game.frame + x * 31 + y * 17) % 150 < 12 ? 1 : 0;
+  ctx.drawImage(img, 0, 8, 18, 8, px, py + 8, 18, 8); ctx.drawImage(img, 0, 0, 18, 8, px + k, py, 18, 8);
 }
 function drawCone(g) {
   const n = g.visionLength(), cx = Math.round(g.x) + 8, cy = Math.round(g.y) + 8;
   for (let i = 0; i < n; i++) bar(ctx, g.dir, cx, cy, 8 + i, 9 + i, 2 * Math.round(8 + (8 + i) * 0.08), i % 8 < 4 ? '#f8e06078' : '#f8e06058');
 }
-const lightLayer = makeCanvas(W, 144);
-const DARK = { night: ['#6070b0', '#8890c0', '#d8c8a8'], dusk: ['#d8a0a0', '#e8b8a0', '#fff0d8'], storm: ['#505c80', '#7884a8', '#b8c0d8'], dawn: ['#a0a0d0', '#c8b8d8', '#f8e0d0'] };
+const lightLayer = makeCanvas(W, 144, true);
+const DARK = { night: ['#6878b8', '#98a0c8', '#f8d8a8'], dusk: ['#d8a0a0', '#e8b8a0', '#fff0d8'], storm: ['#505c80', '#7884a8', '#b8c0d8'], dawn: ['#a0a0d0', '#c8b8d8', '#f8e0d0'] };
+/* Anillo de luz con orilla tramada, prerenderizado por tamaño y color */
+const GLOW = {};
+function glow(r, ring, color) {
+  const key = r + color + ring;
+  if (GLOW[key]) return GLOW[key];
+  const c = GLOW[key] = makeCanvas(r * 2 + 8, r * 2 + 8, true), o = r + 4, rr = r * [1.05, 0.86, 0.66, 0.46][ring];
+  for (let y = 0; y < o * 2; y++) for (let x = 0; x < o * 2; x++) { const d = Math.hypot(x - o + 0.5, (y - o + 0.5) * 1.12); if (d < rr - 5 || d < rr && [0.2, 0.7, 0.95, 0.45][(x & 1) + (y & 1) * 2] > (d - rr + 5) / 5) rect(color, x, y, 1, 1, c.g); }
+  return c;
+}
 function drawLight(cx, cy) {
   const kind = cur('dark');
   if (!kind) return;
@@ -2122,11 +2620,10 @@ function drawLight(cx, cy) {
   rect(base, 0, 0, W, 144, g);
   game.map.forEach((row, y) => row.forEach((t, x) => { if (t === 'F' || t === 'f') lights.push([x * T + 8 - cx, y * T + 8 - cy, 40]); }));
   lights.push([game.player.x + 8 - cx, game.player.y + 8 - cy, kind === 'storm' ? 46 : 28]);
-  for (const [scale, color] of [[1, mid], [0.68, near]]) for (const [x, y, r] of lights) {
-    if (x < -50 || y < -50 || x > W + 50 || y > 200) continue;
-    const rr = Math.round((r + (game.frame >> 3 & 1)) * scale);
-    g.fillStyle = color;
-    for (let i = -rr; i <= rr; i++) { const h = Math.floor(Math.sqrt(rr * rr - i * i)); g.fillRect(Math.round(x) - h, Math.round(y) + i, h * 2, 1); }
+  for (let ring = 0; ring < 4; ring++) for (const [x, y, r] of lights) {
+    if (x < -60 || y < -60 || x > W + 60 || y > 210) continue;
+    const c = glow(r, ring, [mix(base, mid, 0.55), mid, mix(mid, near, 0.6), near][ring]), wave = r === 40 ? (game.frame >> 3) % 3 - 1 : 0;
+    g.drawImage(c, Math.round(x) - r - 4, Math.round(y) - r - 4 + wave);
   }
   ctx.globalCompositeOperation = 'multiply';
   ctx.drawImage(lightLayer, 0, 0);
@@ -2135,7 +2632,8 @@ function drawLight(cx, cy) {
 function drawFx(f) {
   const x = Math.round(f.x), y = Math.round(f.y), k = 14 - f.t;
   if (f.kind === 'num') { const up = Math.min(12, (34 - f.t)); text(f.val, x + 8 - f.val.length * 3, y - 6 - up, f.color, INK); return; }
-  if (f.kind === 'horse') { ctx.drawImage(HORSE.cafe[RIGHT][f.t >> 2 & 1], x + (60 - f.t) * 3, y); return; }
+  if (f.kind === 'horse') { ctx.drawImage(HORSE.cafe[RIGHT][1 + (f.t >> 2 & 3)], x + (60 - f.t) * 3 - 7, y - 11); return; }
+  if (f.kind === 'fall') return;
   if (f.kind === 'bolt') { let bx = x; for (let i = y; i > game.cam.y - 10; i -= 10) { const nx = bx + (i % 20 ? 6 : -6); rect('#f8f8a8', Math.min(bx, nx), i - 10, 7, 3); rect('#ffffff', nx, i - 10, 3, 10); bx = nx; } return; }
   const c = { hit: ['#f8f8f8', '#f8d048'], smoke: ['#f0f0f0', '#b8b8c0'], splash: ['#e8f8ff', '#68b8f8'] }[f.kind];
   for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4, r = 2 + k * (f.kind === 'smoke' ? 0.5 : 0.9), s = Math.max(1, Math.round((f.kind === 'smoke' ? 5 : 3) - k / 5)); rect(c[i % 2], Math.round(x + 8 + Math.cos(a) * r - s / 2), Math.round(y + 8 + Math.sin(a) * r - s / 2), s, s); }
@@ -2144,9 +2642,15 @@ function drawNpc(n) {
   const x = Math.round(n.x), y = Math.round(n.y);
   if (n.look === 'none') return;
   shade(x, y);
-  if (n.look === 'horse') ctx.drawImage(HORSE.overo[RIGHT][0], x - 3, y - 1);
-  else if (n.look === 'trewa') ctx.drawImage(SPR.trewa[LEFT][game.frame >> 4 & 1], x, y);
-  else if (SPR[n.look]) ctx.drawImage(SPR[n.look][n.dir][n.moving ? n.walk >> 3 & 1 : 0], x, y - 2);
+  if (n.look === 'horse') ctx.drawImage(HORSE.overo[RIGHT][game.frame % 160 < 20 ? 5 : 0], x - 7, y - 11);
+  else if (n.look === 'trewa') ctx.drawImage(beastPose(SPR.trewa[LEFT], 'trewa', n), x - 2, y);
+  else if (SPR[n.look]) {
+    const held = HOLDS[n.look], turn = DX[n.dir] !== 0, bob = n.moving && n.walk >> 3 & 1 ? 1 : 0;
+    if (held && turn) ctx.drawImage(carried(held, n.dir), x - 1, y - 13 + bob);
+    ctx.drawImage(stance(SPR[n.look][n.dir], n.moving, n.walk, n.hx), x, y - 9);
+    if (held && !turn) ctx.drawImage(carried(held, n.dir), x - 1, y - 13 + bob);
+    if (!n.fixed) wade(x, y);
+  }
   else ctx.drawImage(TILE[n.look], x, y);
 }
 function drawWorld() {
@@ -2160,18 +2664,24 @@ function drawWorld() {
   const layer = game.layers[(game.frame >> 4) % game.layers.length], off = Math.floor(game.scroll) % W;
   ctx.drawImage(layer.base, -off, 0);
   if (game.scroll) ctx.drawImage(layer.base, W - off, 0);
-  game.map.forEach((row, y) => row.forEach((c, x) => { if (c === 'F' || c === 'f') ctx.drawImage(TILE.fire[(game.frame + x * 5) >> 3 & 1], x * T, y * T); }));
+  game.map.forEach((row, y) => row.forEach((c, x) => { if (c === 'F' || c === 'f') ctx.drawImage(TILE.fire[(game.frame + x * 5) >> 3 & 3], x * T, y * T - 5); }));
   if (t.type === 'reach') { const [x, y] = t.at, b = game.frame >> 3 & 1; for (let i = 0; i < 2; i++) chevron(DOWN, x * T + 4, y * T - 6 + i * 6 + b, i ? '#d82828' : '#f8f8f8'); rect('#f8f04860', x * T + 1, y * T + 10, 14, 4); }
-  if (s.at) { const c = game.frame >> 3 & 1 ? '#f8d048' : '#d82828'; for (const [a, b] of [[0, 0], [11, 0], [0, 11], [11, 11]]) rect(c, s.at.x + a, s.at.y + b, 5, 5); ctx.drawImage(TILE.banner, s.at.x + 2, s.at.y - 10); meter(s.at.x - 2, s.at.y + 17, 20, s.left / s.full, '#f8d048'); }
+  if (s.at) { const c = game.frame >> 3 & 1 ? '#f8d048' : '#d82828'; for (const [a, b] of [[0, 0], [11, 0], [0, 11], [11, 11]]) rect(c, s.at.x + a, s.at.y + b, 5, 5); ctx.drawImage(TILE.flag[game.frame >> 3 & 3], s.at.x + 2, s.at.y - 14); meter(s.at.x - 2, s.at.y + 17, 20, s.left / s.full, '#f8d048'); }
   if (game.bolt) { const r = 18, on = game.bolt.t % 8 < 5; for (let i = 0; i < 24; i++) { const a = i * Math.PI / 12; rect(on ? '#f8f068' : '#f8a030', Math.round(game.bolt.x + Math.cos(a) * r), Math.round(game.bolt.y + Math.sin(a) * r * 0.7), 2, 2); } }
   for (const i of game.items) { shade(i.x, i.y, 10); ctx.drawImage(TILE[i.kind], Math.round(i.x), Math.round(i.y) - (game.frame >> 4 & 1)); }
-  const things = [...game.npcs.map(n => ({ y: n.y, draw() { drawNpc(n); } })),
-    ...(game.steed ? [{ y: game.steed.y, draw() { shade(game.steed.x, game.steed.y, 18); ctx.drawImage(HORSE.overo[game.steed.face][0], Math.round(game.steed.x) - 3, Math.round(game.steed.y) - 1); } }] : []),
-    ...(s.horses || []).map(h => ({ y: h.y, draw() { shade(h.x, h.y, 18); ctx.drawImage(HORSE[h.coat][h.face][h.moving ? h.walk >> 3 & 1 : 0], Math.round(h.x) - 3, Math.round(h.y) - 1); } })),
-    ...game.hazards.map(h => ({ y: h.y, draw() { const x = Math.round(h.x); if (!t.water) shade(x, h.y, 14); if (h.kind === 'soldado') ctx.drawImage(SPR.soldado[LEFT][game.frame >> 3 & 1], x, h.y - 2); else if (h.kind === 'jinete') ctx.drawImage(MOUNT.soldado[LEFT][game.frame >> 2 & 1], x - 3, h.y - 6); else ctx.drawImage(TILE[h.kind], x, h.y); if (t.water) rect('#e8f8ff', x - 1, h.y + 13, 18, 2); } })),
+  /* Huellas en tierra, ceniza y nieve */
+  if (!game.scroll && cur('ground') !== 'grass' && cur('ground') !== 'stone' && cur('ground') !== 'hill' && cur('ground')) for (let i = 10; i < game.trail.length; i += 7) { const q = game.trail[i], k = (i / 7 | 0) & 1 ? 9 : 5; if ('.'.includes(tileAt(q.x + 8, q.y + 12) || 'x')) rect('#48405848', Math.round(q.x) + (DX[q.dir] ? 6 : k), Math.round(q.y) + (DX[q.dir] ? 8 + (k >> 1) : 12), DX[q.dir] ? 3 : 2, DX[q.dir] ? 2 : 3); }
+  for (const f of game.fx) if (f.kind === 'fall') drawFall(f);
+  const things = [...game.bushes.filter(([x, y]) => x * T > cx - 20 && x * T < cx + W + 4 && y * T > cy - 20 && y * T < cy + PLAY_H + 4).map(([x, y]) => { const open = !cur('camo') && [...game.actors, ...game.npcs].some(a => a.hp !== 0 && Math.abs(a.x - x * T) < 11 && Math.abs(a.y - y * T) < 10); return { y: y * T + (open ? 11 : 1), draw() { drawBush([x, y], open); } }; }),
+    ...game.npcs.map(n => ({ y: n.y, draw() { drawNpc(n); } })),
+    ...(game.steed ? [{ y: game.steed.y, draw() { shade(game.steed.x, game.steed.y, 18); ctx.drawImage(HORSE.overo[game.steed.face][game.frame % 160 < 20 ? 5 : 0], Math.round(game.steed.x) - 7, Math.round(game.steed.y) - 11); } }] : []),
+    ...(s.horses || []).map(h => ({ y: h.y, draw() { shade(h.x, h.y, 18); ctx.drawImage(HORSE[h.coat][h.face][h.moving ? 1 + (h.walk >> 2 & 3) : game.frame % 130 < 16 ? 5 : 0], Math.round(h.x) - 7, Math.round(h.y) - 11); } })),
+    ...game.hazards.map(h => ({ y: h.y, draw() { const x = Math.round(h.x); if (!t.water) shade(x, h.y, 14); if (h.kind === 'soldado') ctx.drawImage(SPR.soldado[LEFT][game.frame >> 3 & 3], x, h.y - 9); else if (h.kind === 'jinete') ctx.drawImage(MOUNT.soldado[LEFT][1 + (game.frame >> 2 & 3)], x - 7, h.y - 23); else ctx.drawImage(TILE[h.kind], x, h.y); if (t.water) rect('#e8f8ff', x - 1, h.y + 13, 18, 2); } })),
     ...game.actors.filter(a => a.team === 'hero' || a.hp > 0 || a.kb).map(a => ({ y: a.y + (a === game.player ? 0.1 : 0), draw() { drawActor(a); if (t.water && a === game.player) { rect('#3890e8', Math.round(a.x) - 3, Math.round(a.y) + 9, 24, 7); rect('#e8f8ff', Math.round(a.x) - 4 + (game.frame >> 3 & 1), Math.round(a.y) + 9, 25, 1); } } }))].sort((a, b) => a.y - b.y);
   for (const o of things) o.draw();
   if (!game.scroll) ctx.drawImage(layer.over, 0, 0);
+  /* Los objetos nunca quedan escondidos tras una copa */
+  for (const i of game.items) if ('TARCPN'.includes(tileAt(i.x + 8, i.y + 24) || '.')) ctx.drawImage(TILE[i.kind], Math.round(i.x), Math.round(i.y) - (game.frame >> 4 & 1));
   for (const o of game.shots) o.draw();
   for (const f of game.fx) if (f.kind !== 'bolt' && f.kind !== 'num') drawFx(f);
   ctx.restore();
@@ -2180,11 +2690,11 @@ function drawWorld() {
   ctx.translate(-cx, -cy);
   for (const a of game.actors) if (a.ai === 'patrol') drawCone(a);
   for (const f of game.fx) if (f.kind === 'bolt' || f.kind === 'num') drawFx(f);
-  for (const a of game.actors) if (a.spotted && game.alert) bubble('!', Math.round(a.x), Math.max(cy + 16, Math.round(a.y)));
-  if (t.type === 'talk') for (const n of game.npcs) if (s.left.has(n.id)) bubble('!', Math.round(n.x), Math.max(cy + 16, Math.round(n.y) - 2));
+  for (const a of game.actors) if (a.spotted && game.alert) bubble('!', Math.round(a.x), Math.max(cy + 21, Math.round(a.y)));
+  if (t.type === 'talk') for (const n of game.npcs) if (s.left.has(n.id)) bubble('!', Math.round(n.x), Math.max(cy + 21, Math.round(n.y) - 2));
   if (s.horses) for (const h of s.horses) for (let i = 0; i < h.calm; i++) ctx.drawImage(TILE.heart, Math.round(h.x) - 4 + i * 8, Math.round(h.y) - 10);
   const near = game.state === 'PLAYING' && !game.fade && !game.player.atk ? interactTarget() : null;
-  if (near) bubble('X', Math.round(near.x), Math.max(cy + 16, Math.round(near.y) - 2), '#3858a0');
+  if (near) bubble('X', Math.round(near.x), Math.max(cy + 21, Math.round(near.y) - 2), '#3858a0');
   ctx.restore();
   if (cur('dark') === 'storm') for (let i = 0; i < 70; i++) rect('#a8c8f080', (i * 53 + game.frame * -3 + 9600000) % 244, (i * 37 + game.frame * 7) % 150, 1, 5);
   drawPointer(cx, cy);
@@ -2210,12 +2720,12 @@ function drawRhythm(s) {
   const sy = Math.round(92 - f * 50);
   for (let i = -11; i <= 11; i++) { const h = Math.floor(Math.sqrt(121 - i * i)); if (sy + i < 68) rect('#f8e080', 190 - h, sy + i, h * 2, 1); }
   rect(mix('#203050', '#48a848', f), 0, 64, W, 78); rect(mix('#304068', '#88d870', f), 0, 64, W, 2);
-  for (let x = -4; x < 240; x += 17) ctx.drawImage(x % 3 ? TILE.tree : TILE.araucaria, x, 48);
-  ['tucapel', 'colocolo', 'cayumanque', 'guerrero', 'guerrero', 'rengo', 'mujer'].forEach((k, i) => { const x = 14 + i * 33; if (i !== 3) ctx.drawImage(SPR[k][DOWN][0], x, 76 - ((game.frame >> 4) + i & 1)); });
+  for (let x = -4; x < 240; x += 17) ctx.drawImage(x % 3 ? TREES[x & 3] : TILE.araucaria, x, x % 3 ? 41 : 36);
+  ['tucapel', 'colocolo', 'cayumanque', 'guerrero', 'guerrero', 'rengo', 'mujer'].forEach((k, i) => { const x = 14 + i * 33; if (i !== 3) ctx.drawImage(SPR[k][DOWN][0], x, 68 - ((game.frame >> 4) + i & 1)); });
   const low = s.energy < 3 ? (game.frame >> 1 & 1) : 0, bend = Math.round((8 - s.energy) / 3);
-  ctx.drawImage(SPR.caupolican[DOWN][s.mark ? 1 : 0], 0, 0, 16, 16, 104 + low, 60 + bend, 32, 32);
-  rect(INK, 62 + low, 50 + bend, 116, 14); rect(WOOD[1], 63 + low, 51 + bend, 114, 12); rect(WOOD[2], 63 + low, 52 + bend, 114, 3); rect(WOOD[0], 63 + low, 60 + bend, 114, 3); rect('#f0d0a0', 63 + low, 51 + bend, 5, 12); rect(WOOD[0], 65 + low, 55 + bend, 2, 4);
-  for (let i = 0; i < 7; i++) rect(WOOD[0], 76 + i * 14, 56 + bend + i % 2 * 2, 6, 1);
+  ctx.drawImage(SPR.caupolican[DOWN][s.mark ? 1 : 0], 0, 0, 16, 24, 104 + low, 52 + bend, 32, 48);
+  rect(INK, 62 + low, 41 + bend, 116, 14); rect(WOOD[1], 63 + low, 42 + bend, 114, 12); rect(WOOD[2], 63 + low, 43 + bend, 114, 3); rect(WOOD[0], 63 + low, 51 + bend, 114, 3); rect('#f0d0a0', 63 + low, 42 + bend, 5, 12); rect(WOOD[0], 65 + low, 46 + bend, 2, 4);
+  for (let i = 0; i < 7; i++) rect(WOOD[0], 76 + i * 14, 47 + bend + i % 2 * 2, 6, 1);
   panel(6, 98, 228, 40);
   text('Fuerza', 14, 104); meter(54, 105, 100, s.energy / 8, s.energy < 3 ? '#e84838' : '#48b858'); text('Alba ' + Math.floor(f * 100) + '%', 166, 104);
   rect('#d8e0e8', 12, 116, 216, 16);
@@ -2247,7 +2757,7 @@ function drawDialog() {
   if (page.who === 'Ñancu' && game.chapter === 0) look = 'nino';
   if (page.who) {
     const w = page.who.length * 6 + 13, x = look ? 40 : 4;
-    if (look) { panel(4, y - 32, 38, 34); rect('#a8d0e8', 7, y - 29, 32, 28); rect('#c8e4f0', 7, y - 29, 32, 9); ctx.drawImage(SPR[look][DOWN][0], 0, 0, 16, 14, 7, y - 29, 32, 28); }
+    if (look) { panel(4, y - 32, 38, 34); rect('#a8d0e8', 7, y - 29, 32, 28); rect('#c8e4f0', 7, y - 29, 32, 9); ctx.drawImage(SPR[look][DOWN][game.frame % 190 < 7 ? 5 : 0], 0, look === 'nino' ? 4 : 2, 16, 14, 7, y - 29, 32, 28); }
     panel(x, y - 15, w, 18); text(page.who, x + 7, y - 10, '#3858a0');
   }
   panel(2, y, 236, 46);
@@ -2266,10 +2776,10 @@ function drawTitle() {
   centerText('JOVEN LIBERTADOR DE ARAUCO', 42, '#f8f8f8', '#203060');
   rect('#182028a0', 40, 54, 160, 24); rect('#f8d040', 40, 54, 160, 1); rect('#f8d040', 40, 77, 160, 1);
   centerText('Basado en el libro de', 57, '#f8f0d8'); centerText('FERNANDO ALEGRÍA', 67, '#f8e080');
-  ctx.drawImage(MOUNT.hero[RIGHT][game.frame >> 4 & 1], 0, 0, 22, 22, 50, 96, 44, 44);
-  paintWeapon(ctx, 'lanza', UP, 88, 128, 40);
-  ctx.drawImage(SPR.trewa[RIGHT][game.frame >> 3 & 1], 24, 124);
-  ctx.drawImage(SPR.guacolda[LEFT][0], 0, 0, 16, 16, 100, 104, 32, 32);
+  paintWeapon(ctx, 'lanza', UP, 42, 124, 42);
+  ctx.drawImage(MOUNT.hero[RIGHT][game.frame % 160 < 20 ? 0 : 0], 0, 0, 30, 38, 34, 79, 60, 76);
+  ctx.drawImage(beastPose(SPR.trewa[RIGHT], 'trewa', { hx: 0 }), 6, 138);
+  ctx.drawImage(SPR.guacolda[LEFT][game.frame % 190 < 7 ? 5 : 0], 0, 0, 16, 24, 102, 106, 32, 48);
   const items = MENU();
   panel(140, 112, 98, 12 + items.length * 11);
   items.forEach((m, i) => { text(m, 154, 118 + i * 11, '#404858', '#d0d4d8'); if (i === game.menu) chevron(RIGHT, 146, 117 + i * 11, '#d82828'); });
@@ -2291,7 +2801,7 @@ function drawDifficulty() {
   const l = LEVELS[game.pick], bars = [['Vida rival', l.hp / 1.5], ['Daño', l.dmg / 1.75], ['Rapidez', 0.7 / l.pace], ['Vista', l.see / 1.3]];
   bars.forEach(([name, f], i) => { text(name, 124, 26 + i * 14, '#404858'); meter(188, 28 + i * 14, 40, f, colors[game.pick]); });
   text('Muday', 124, 82, '#404858'); for (let i = 0; i < l.muday; i++) ctx.drawImage(TILE.pot, 3, 3, 11, 12, 158 + i * 14, 80, 11, 12);
-  ctx.drawImage(SPR[['nino', 'paje', 'hero', 'tucapel', 'caupolican'][game.pick]][DOWN][game.frame >> 4 & 1], 168, 95);
+  ctx.drawImage(SPR[['nino', 'paje', 'hero', 'tucapel', 'caupolican'][game.pick]][DOWN][game.frame >> 4 & 1], 0, 2, 16, 16, 168, 95, 16, 16);
   panel(4, 117, 232, 40);
   l.note.forEach((n, i) => text(n, 13, 124 + i * 11, '#404858', '#d0d4d8'));
   text('X: empezar   M: volver', 13, 146, '#a05030');
@@ -2305,8 +2815,8 @@ function drawSelect() {
     rect(c, x, y, 40, 20); rect('#ffffff50', x, y, 40, 2); rect('#18202840', x, y + 17, 40, 3);
     text(String(i + 1).padStart(2, '0'), x + 4, y + 7, '#f8f8f8', INK);
     const pic = kind === 'spr' ? SPR[look][look === 'puma' || look === 'trewa' || look === 'perro' ? RIGHT : DOWN][0] : kind === 'horse' ? HORSE[look][RIGHT][0] : look === 'fire' ? TILE.fire[0] : TILE[look];
-    const h = Math.min(18, pic.height), w = Math.min(24, pic.width);
-    ctx.drawImage(pic, 0, 0, pic.width, h, x + 28 - Math.floor(w / 2), y + 1 + (pic.width > 24 ? 4 : 0), w, Math.round(h * w / pic.width));
+    const h = Math.min(18, pic.height), w = Math.min(22, pic.width), sx = kind === 'horse' ? pic.width - w : pic.width - w >> 1, sy = look === 'boat' ? 34 : 0;
+    ctx.drawImage(pic, sx, sy, w, h, x + 28 - (w >> 1), y + 1, w, h);
   }
   panel(4, 115, 232, 42);
   text(BLOCKS[Math.floor(game.cursor / 5)], 13, 122, '#3858a0');
@@ -2320,8 +2830,8 @@ function drawCard() {
   centerText(BLOCKS[Math.floor(game.chapter / 5)], 30, '#8898b8');
   centerText('Etapa ' + (game.chapter + 1), 56, '#f8d040');
   centerText(c.title, 72, '#f8f8f8', '#283858');
-  const pic = kind === 'spr' ? SPR[look][look === 'puma' || look === 'trewa' || look === 'perro' ? RIGHT : DOWN][0] : kind === 'horse' ? HORSE[look][RIGHT][0] : look === 'fire' ? TILE.fire[game.frame >> 3 & 1] : TILE[look];
-  ctx.drawImage(pic, Math.floor(W / 2 - pic.width / 2), 88);
+  const pic = kind === 'spr' ? SPR[look][look === 'puma' || look === 'trewa' || look === 'perro' ? RIGHT : DOWN][0] : kind === 'horse' ? HORSE[look][RIGHT][0] : look === 'fire' ? TILE.fire[game.frame >> 3 & 3] : TILE[look];
+  if (look === 'boat') ctx.drawImage(pic, 0, 32, 64, 26, 88, 84, 64, 26); else ctx.drawImage(pic, 0, 0, pic.width, Math.min(26, pic.height), Math.floor(W / 2 - pic.width / 2), 84, pic.width, Math.min(26, pic.height));
   if (c.when) centerText(c.when, 122, '#8898b8');
   centerText(LEVELS[save.diff].name, 146, '#586888');
 }
@@ -2330,7 +2840,7 @@ function drawPause() {
   checker('#a84838', '#b05040');
   panel(3, 3, 78, 154);
   PAUSE.forEach((name, i) => { text(name, 21, 12 + i * 15, i === m.row ? '#a02020' : '#404858'); if (i === m.row) chevron(RIGHT, 10, 11 + i * 15, m.sub >= 0 ? '#b0b8c0' : '#d82828'); });
-  ctx.drawImage(SPR[p.look][DOWN][game.frame >> 4 & 1], 0, 0, 16, 16, 12, 119, 32, 32);
+  ctx.drawImage(SPR[p.look][DOWN][game.frame >> 4 & 1], 0, 2, 16, 16, 12, 119, 32, 32);
   text('N' + save.lvl, 50, 128, '#3858a0'); text(p.hp + '/' + p.max, 46, 140, '#404858');
   panel(84, 3, 153, 154);
   const line = (s, y, c = '#404858') => text(s, 92, y, c), body = (s, y, c) => { const l = wrap(s, 23); l.forEach((r, i) => line(r, y + i * 11, c)); return y + l.length * 11 + 4; };
@@ -2345,7 +2855,7 @@ function drawPause() {
     if (!all.length) body('Todavía caminas solo. Habla con la gente: alguien querrá acompañarte.', 27);
     else if (cur('solo')) body('En este momento tu grupo no puede ir contigo.', 27);
     else {
-      all.forEach((id, i) => { const y = 25 + i * 13; if (m.sub === i) rect('#d8e8f8', 89, y - 2, 143, 12); ctx.drawImage(SPR[MATES[id].look][MATES[id].dog ? RIGHT : DOWN][0], 0, 0, 16, 11, 91, y - 2, 16, 11); text(MATES[id].name, 110, y, on.includes(id) ? '#208040' : '#8890a0'); if (on.includes(id)) text('activo', 192, y, '#208040'); });
+      all.forEach((id, i) => { const y = 25 + i * 13; if (m.sub === i) rect('#d8e8f8', 89, y - 2, 143, 12); ctx.drawImage(SPR[MATES[id].look][MATES[id].dog ? RIGHT : DOWN][0], 0, MATES[id].dog ? 4 : 2, 16, 11, 91, y - 2, 16, 11); text(MATES[id].name, 110, y, on.includes(id) ? '#208040' : '#8890a0'); if (on.includes(id)) text('activo', 192, y, '#208040'); });
       body(m.sub >= 0 ? MATES[all[m.sub]].skill : 'X: cambiar el grupo', 131, '#a05030');
     }
   } else if (pick === 'Bolsa') {
@@ -2363,10 +2873,10 @@ function drawVictory() {
   const f = game.frame, rise = Math.min(1, f / 400);
   landscape([[-6, 82], [212, 80], [190, 92]], ['#5878c8', '#8890d0', '#c0a0c8', '#f0a8a0', '#f8b880', '#f8d088', '#f8e8a8'], Math.round(104 - rise * 40), ['#48a848', '#88d870', '#308038']);
   const crew = ['nancu', 'tucapel', 'chillican', 'caupolican', 'guacolda', 'colocolo', 'millaray', 'rengo', save.rival];
-  crew.forEach((k, i) => { const x = 6 + i * 26, y = 122 - ((f >> 4) + i & 1) * 2; if (k !== 'colocolo') paintWeapon(ctx, 'lanza', UP, x + 14, y + 14, 26); ctx.drawImage(SPR[k][DOWN][0], 0, 0, 16, 16, x, y, 24, 24); });
+  crew.forEach((k, i) => { const x = 6 + i * 26, y = 122 - ((f >> 4) + i & 1) * 2; if (k !== 'colocolo') paintWeapon(ctx, 'lanza', UP, x + 14, y + 14, 26); ctx.drawImage(SPR[k][DOWN][0], 0, 0, 16, 24, x, y - 12, 24, 36); });
   ctx.drawImage(SPR.trewa[LEFT][f >> 4 & 1], 196, 142);
   /* La sombra de Lautaro, a caballo sobre la cordillera */
-  ctx.save(); ctx.globalAlpha = 0.35 + 0.15 * Math.sin(f / 50); ctx.drawImage(MOUNT.hero[RIGHT][0], 0, 0, 22, 22, 142, 38, 66, 66); ctx.restore();
+  ctx.save(); ctx.globalAlpha = 0.35 + 0.15 * Math.sin(f / 50); ctx.drawImage(MOUNT.hero[RIGHT][0], 0, 0, 30, 38, 146, 28, 60, 76); ctx.restore();
   if (f > 90) {
     rect('#182028a0', 30, 14, 180, 40); rect('#f8d040', 30, 14, 180, 1); rect('#f8d040', 30, 53, 180, 1);
     centerText('Basado en la obra de', 22, '#f8f0d8', INK); centerText('FERNANDO ALEGRÍA', 37, '#f8e080', INK);
@@ -2375,9 +2885,9 @@ function drawVictory() {
 function drawGameOver() {
   rect('#201828', 0, 0, W, H);
   for (let i = 0; i < 5; i++) rect(['#301c30', '#482038', '#702838', '#983830', '#c05030'][i], 0, 60 + i * 9, W, 9);
-  for (let x = 0; x < W; x += 13) ctx.drawImage(TILE.palisade, 0, 0, 16, 16, x, 96 + x * 7 % 9, 13, 40);
+  for (let x = 0; x < W; x += 13) ctx.drawImage(cached('caida' + x % 5, () => snap(stakes(x % 5, false))), 0, 0, 16, 22, x, 96 + x * 7 % 9, 16, 22);
   rect('#181420', 0, 118, W, 42);
-  ctx.drawImage(TILE.fire[game.frame >> 3 & 1], 112, 104);
+  ctx.drawImage(TILE.fire[game.frame >> 3 & 3], 112, 100);
   bigTitle('HAS CAÍDO', 67, 22, 2, '#f8d040', '#601020');
   centerText(game.reason, 46, '#f8f8f8');
   centerText('X: levantarse aquí mismo', 126, '#f8f8f8'); centerText('M: etapas', 138, '#c0a8b0'); centerText('Dificultad: ' + LEVELS[save.diff].name, 150, '#806878');
