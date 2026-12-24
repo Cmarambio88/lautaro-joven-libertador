@@ -25,7 +25,7 @@ RAIZ = Path(__file__).resolve().parent.parent
 SALIDA = RAIZ / 'descargas' / 'Lautaro-Joven-Libertador.apk'
 LLAVE = RAIZ / 'firma' / 'llave.json'
 PAQUETE = 'cl.lautaro.libertador'
-VERSION, VERSION_NUM = '1.1.0', 2
+VERSION, VERSION_NUM = '1.2.0', 3
 SDK_MIN, SDK_META = 24, 34
 
 u16 = lambda *v: struct.pack('<%dH' % len(v), *v)
